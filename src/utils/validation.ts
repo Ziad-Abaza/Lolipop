@@ -1,9 +1,11 @@
 import type {
+  ColorDistribution,
   ColorHarmony,
   PaletteCollection,
   PaletteComment,
   PaletteItem,
   ThemeTokens,
+  TokenMode,
 } from '../types/palette';
 
 export const THEME_TOKEN_KEYS: readonly (keyof ThemeTokens)[] = [
@@ -22,7 +24,6 @@ export const THEME_TOKEN_KEYS: readonly (keyof ThemeTokens)[] = [
 ];
 
 const VALID_HARMONIES: readonly ColorHarmony[] = [
-  '60-30-10',
   'monochromatic',
   'analogous',
   'complementary',
@@ -30,6 +31,14 @@ const VALID_HARMONIES: readonly ColorHarmony[] = [
   'tetradic',
   'custom',
 ];
+
+const VALID_DISTRIBUTIONS: readonly ColorDistribution[] = [
+  '60-30-10',
+  '70-20-10',
+  '80-15-5',
+];
+
+const VALID_TOKEN_MODES: readonly TokenMode[] = ['auto', 'custom'];
 
 const HEX_COLOR_REGEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
@@ -43,6 +52,48 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function isValidColorHarmony(value: unknown): value is ColorHarmony {
   return typeof value === 'string' && VALID_HARMONIES.some((h) => h === value);
+}
+
+export function isValidColorDistribution(value: unknown): value is ColorDistribution {
+  return typeof value === 'string' && VALID_DISTRIBUTIONS.some((d) => d === value);
+}
+
+export function isValidTokenMode(value: unknown): value is TokenMode {
+  return typeof value === 'string' && VALID_TOKEN_MODES.some((m) => m === value);
+}
+
+/**
+ * Migrates legacy palette data (e.g. harmony: '60-30-10') to the separated
+ * three-axis model (harmony + distribution + tokenMode).
+ */
+export function migratePaletteItem(item: PaletteItem): PaletteItem {
+  const rawHarmony: unknown = item.harmony;
+  let harmony: ColorHarmony;
+  let distribution: ColorDistribution = isValidColorDistribution(item.distribution)
+    ? item.distribution
+    : '60-30-10';
+
+  if (rawHarmony === '60-30-10') {
+    harmony = 'analogous';
+    distribution = '60-30-10';
+  } else if (isValidColorHarmony(rawHarmony)) {
+    harmony = rawHarmony;
+  } else {
+    harmony = 'analogous';
+  }
+
+  const tokenMode: TokenMode = isValidTokenMode(item.tokenMode)
+    ? item.tokenMode
+    : harmony === 'custom'
+      ? 'custom'
+      : 'auto';
+
+  return {
+    ...item,
+    harmony,
+    distribution,
+    tokenMode,
+  };
 }
 
 export function isValidThemeTokens(value: unknown): value is ThemeTokens {

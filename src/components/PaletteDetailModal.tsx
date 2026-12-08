@@ -24,6 +24,8 @@ import {
   exportAsCss,
   exportAsJson,
   exportAsTailwind,
+  getDistributionLabel,
+  getDistributionPolicySummary,
   getHarmonyLabel,
   getHarmonyPolicySummary,
 } from '../utils/color';
@@ -259,7 +261,7 @@ export const PaletteDetailModal: React.FC<PaletteDetailModalProps> = ({
           <section>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="text-[11px] font-bold tracking-wider uppercase text-[#5C5470]">
                     Live UI Preview &amp; Verification
                   </span>
@@ -268,10 +270,25 @@ export const PaletteDetailModal: React.FC<PaletteDetailModalProps> = ({
                       {getHarmonyLabel(palette.harmony)}
                     </span>
                   )}
+                  {palette.distribution && (
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#FAF9FC] border border-[#E5E0EF] text-[#5C5470]">
+                      {getDistributionLabel(palette.distribution)}
+                    </span>
+                  )}
+                  {palette.tokenMode === 'custom' && (
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#181523]/8 text-[#181523]">
+                      Custom Tokens
+                    </span>
+                  )}
                 </div>
                 <p className="text-[11px] text-[#645E75] mt-0.5">
                   {getHarmonyPolicySummary(palette.harmony)}
                 </p>
+                {palette.distribution && (
+                  <p className="text-[11px] text-[#645E75]">
+                    Distribution: {getDistributionPolicySummary(palette.distribution)}
+                  </p>
+                )}
               </div>
               <div className="inline-flex items-center rounded-xl bg-white border border-[#E5E0EF] p-1">
                 <button

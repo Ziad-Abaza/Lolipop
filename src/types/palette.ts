@@ -1,13 +1,15 @@
 export type PreviewMode = 'dashboard' | 'landing';
 export type ThemeMode = 'light' | 'dark';
 export type ColorHarmony =
-  | '60-30-10'
   | 'monochromatic'
   | 'analogous'
   | 'complementary'
   | 'triadic'
   | 'tetradic'
   | 'custom';
+
+export type ColorDistribution = '60-30-10' | '70-20-10' | '80-15-5';
+export type TokenMode = 'auto' | 'custom';
 
 export interface ThemeTokens {
   background: string;
@@ -40,7 +42,9 @@ export interface PaletteItem {
   authorHandle: string;
   badge?: string; // e.g., 'Preset', 'Community', 'Published', 'Draft'
   harmony?: ColorHarmony;
-  coreColors?: string[]; // Core colors for rule-based harmonies (e.g. 3 colors for 60-30-10)
+  distribution?: ColorDistribution;
+  tokenMode?: TokenMode;
+  coreColors?: string[]; // Core colors for rule-based harmonies (1-4 colors)
   tags: string[];
   light: ThemeTokens;
   dark: ThemeTokens;

@@ -1,9 +1,17 @@
-import type { ColorHarmony, PaletteItem, ThemeTokens } from '../types/palette';
+import type {
+  ColorDistribution,
+  ColorHarmony,
+  PaletteItem,
+  ThemeTokens,
+  TokenMode,
+} from '../types/palette';
 import { createId } from '../config/appConfig';
 import {
   isRecord,
+  isValidColorDistribution,
   isValidColorHarmony,
   isValidThemeTokens,
+  isValidTokenMode,
   THEME_TOKEN_KEYS,
 } from './validation';
 
@@ -124,14 +132,70 @@ export function hexToHsl(hex: string): { h: number; s: number; l: number } {
   return { h: Math.round(h), s: Math.round(s * 100), l: Math.round(l * 100) };
 }
 
+interface DistributionTuning {
+  bgSatScale: number;
+  bgLightness: number;
+  secSatScale: number;
+  secLightness: number;
+  borderSatScale: number;
+  borderLightness: number;
+  accentSatBoost: number;
+  darkBgSatScale: number;
+  darkSecLightness: number;
+}
+
+function getDistributionTuning(distribution: ColorDistribution = '60-30-10'): DistributionTuning {
+  switch (distribution) {
+    case '80-15-5':
+      return {
+        bgSatScale: 0.3,
+        bgLightness: 98,
+        secSatScale: 0.5,
+        secLightness: 96,
+        borderSatScale: 0.55,
+        borderLightness: 90,
+        accentSatBoost: -8,
+        darkBgSatScale: 0.55,
+        darkSecLightness: 13,
+      };
+    case '70-20-10':
+      return {
+        bgSatScale: 0.65,
+        bgLightness: 97,
+        secSatScale: 0.85,
+        secLightness: 94,
+        borderSatScale: 0.85,
+        borderLightness: 87,
+        accentSatBoost: 0,
+        darkBgSatScale: 0.85,
+        darkSecLightness: 15,
+      };
+    case '60-30-10':
+    default:
+      return {
+        bgSatScale: 1.0,
+        bgLightness: 96,
+        secSatScale: 1.15,
+        secLightness: 92,
+        borderSatScale: 1.1,
+        borderLightness: 84,
+        accentSatBoost: 4,
+        darkBgSatScale: 1.05,
+        darkSecLightness: 17,
+      };
+  }
+}
+
 /**
  * Generates a cohesive Dark Mode token set from a Light Mode token set,
- * preserving the specific Color Harmony Rule's hue and structural policies.
+ * preserving the specific Color Harmony Rule's hue and Distribution balance.
  */
 export function deriveDarkFromLight(
   light: ThemeTokens,
-  harmony?: ColorHarmony
+  harmony?: ColorHarmony,
+  distribution: ColorDistribution = '60-30-10'
 ): ThemeTokens {
+  const tuning = getDistributionTuning(distribution);
   const primaryHsl = hexToHsl(light.primary);
   const accentHsl = hexToHsl(light.accent);
   const surfaceAltHsl = hexToHsl(light.surfaceAlt);
@@ -147,22 +211,22 @@ export function deriveDarkFromLight(
   const darkAccent = isMono
     ? hslToHex(
         primaryHsl.h,
-        Math.min(72, Math.max(40, accentHsl.s)),
+        Math.min(72, Math.max(38, accentHsl.s + tuning.accentSatBoost)),
         Math.min(76, Math.max(62, accentHsl.l + 12))
       )
     : hslToHex(
         accentHsl.h,
-        Math.min(90, Math.max(50, accentHsl.s)),
+        Math.min(90, Math.max(46, accentHsl.s + tuning.accentSatBoost)),
         Math.min(70, Math.max(56, accentHsl.l + 10))
       );
 
-  // Canvas & surface hues per harmony policy
+  // Canvas & surface hues per harmony policy, scaled by distribution
   const canvasHue =
     harmony === 'triadic' || harmony === 'analogous'
       ? surfaceAltHsl.h
       : primaryHsl.h;
-  const canvasSat =
-    harmony === '60-30-10' ? 10 : isMono ? 28 : 20;
+  const baseCanvasSat = isMono ? 26 : 18;
+  const canvasSat = Math.max(4, Math.round(baseCanvasSat * tuning.darkBgSatScale));
   const surfaceAltHue =
     harmony === 'complementary'
       ? accentHsl.h
@@ -173,8 +237,12 @@ export function deriveDarkFromLight(
   return {
     background: hslToHex(canvasHue, canvasSat, 7),
     surface: hslToHex(canvasHue, Math.min(26, canvasSat + 2), 11),
-    surfaceAlt: hslToHex(surfaceAltHue, Math.min(24, canvasSat + 2), 16),
-    border: hslToHex(canvasHue, 16, 23),
+    surfaceAlt: hslToHex(
+      surfaceAltHue,
+      Math.max(6, Math.round(24 * tuning.secSatScale)),
+      tuning.darkSecLightness
+    ),
+    border: hslToHex(canvasHue, Math.max(8, Math.round(16 * tuning.borderSatScale)), 23),
     text: isMono ? hslToHex(primaryHsl.h, 18, 97) : '#F8FAFC',
     mutedText: isMono ? hslToHex(primaryHsl.h, 18, 66) : '#94A3B8',
     primary: darkPrimary,
@@ -206,12 +274,6 @@ export interface ColorHarmonyMeta {
 
 export const COLOR_HARMONIES: ColorHarmonyMeta[] = [
   {
-    id: '60-30-10',
-    label: '60-30-10 Rule',
-    shortLabel: '60-30-10',
-    description: '60% neutral canvas, 30% supporting surfaces, 10% bold primary & accent.',
-  },
-  {
     id: 'monochromatic',
     label: 'Monochromatic',
     shortLabel: 'Mono',
@@ -221,33 +283,85 @@ export const COLOR_HARMONIES: ColorHarmonyMeta[] = [
     id: 'analogous',
     label: 'Analogous',
     shortLabel: 'Analogous',
-    description: 'Adjacent hues (±30°) for smooth, harmonious transitions.',
+    description: 'Adjacent hues (±30°) for natural, eye-comfortable transitions.',
   },
   {
     id: 'complementary',
     label: 'Complementary',
     shortLabel: 'Complementary',
-    description: 'Opposite hues (180° apart) for high-energy visual contrast.',
+    description: 'Opposite hues (180° apart) for crisp focal contrast.',
   },
   {
     id: 'triadic',
     label: 'Triadic',
     shortLabel: 'Triadic',
-    description: 'Three evenly spaced hues (120°) balancing primary, accent, and status.',
+    description: 'Three evenly spaced hues (120°) balancing primary, accent, and surface.',
   },
   {
     id: 'tetradic',
     label: 'Tetradic',
     shortLabel: 'Tetradic',
-    description: 'Four-corner rectangle harmony (90°/180°/270°) for rich multi-accent UIs.',
+    description: 'Four-corner harmony (0°/90°/180°/270°) for rich multi-accent UIs.',
   },
   {
     id: 'custom',
-    label: 'Custom Tokens',
-    shortLabel: '12 Tokens',
-    description: 'Full manual control over all 12 semantic UI tokens.',
+    label: 'Custom Harmony',
+    shortLabel: 'Custom',
+    description: 'Free color selection without color-wheel constraints.',
   },
 ];
+
+export interface ColorDistributionMeta {
+  id: ColorDistribution;
+  label: string;
+  shortLabel: string;
+  ratios: [number, number, number];
+  description: string;
+}
+
+export const COLOR_DISTRIBUTIONS: ColorDistributionMeta[] = [
+  {
+    id: '60-30-10',
+    label: '60-30-10 Balanced',
+    shortLabel: '60 / 30 / 10',
+    ratios: [60, 30, 10],
+    description: '60% dominant canvas, 30% rich secondary surfaces & sidebar, 10% bold accent.',
+  },
+  {
+    id: '70-20-10',
+    label: '70-20-10 Clean SaaS',
+    shortLabel: '70 / 20 / 10',
+    ratios: [70, 20, 10],
+    description: '70% airy canvas, 20% structured secondary panels, 10% crisp focal accent.',
+  },
+  {
+    id: '80-15-5',
+    label: '80-15-5 Minimal',
+    shortLabel: '80 / 15 / 5',
+    ratios: [80, 15, 5],
+    description: '80% neutral whitespace, 15% subtle secondary borders, 5% surgical accent.',
+  },
+];
+
+export function getDistributionLabel(distribution?: ColorDistribution): string {
+  const id = distribution ?? '60-30-10';
+  return COLOR_DISTRIBUTIONS.find((d) => d.id === id)?.shortLabel ?? '60 / 30 / 10';
+}
+
+export function getDistributionRatios(
+  distribution?: ColorDistribution
+): [number, number, number] {
+  const id = distribution ?? '60-30-10';
+  return COLOR_DISTRIBUTIONS.find((d) => d.id === id)?.ratios ?? [60, 30, 10];
+}
+
+export function getDistributionPolicySummary(distribution?: ColorDistribution): string {
+  const id = distribution ?? '60-30-10';
+  return (
+    COLOR_DISTRIBUTIONS.find((d) => d.id === id)?.description ??
+    '60% dominant canvas, 30% secondary surfaces, 10% accent.'
+  );
+}
 
 export interface CoreColorRole {
   label: string;
@@ -257,22 +371,16 @@ export interface CoreColorRole {
 
 export function getCoreRolesForHarmony(harmony: ColorHarmony): CoreColorRole[] {
   switch (harmony) {
-    case '60-30-10':
-      return [
-        { label: '60% Dominant', hint: 'Main background & canvas', ratio: '60%' },
-        { label: '30% Secondary', hint: 'Cards, borders & structure', ratio: '30%' },
-        { label: '10% Accent', hint: 'Primary CTAs & highlights', ratio: '10%' },
-      ];
     case 'monochromatic':
-      return [{ label: 'Base Color', hint: 'Single hue for all shades' }];
+      return [{ label: 'Base Hue', hint: 'Single hue for all shades & surfaces' }];
     case 'complementary':
       return [
-        { label: 'Primary Color', hint: 'Main brand & actions' },
+        { label: 'Primary (0°)', hint: 'Main brand & actions' },
         { label: 'Complement (180°)', hint: 'Opposing accent contrast' },
       ];
     case 'analogous':
       return [
-        { label: 'Primary Color', hint: 'Center hue' },
+        { label: 'Primary (0°)', hint: 'Center brand hue' },
         { label: 'Adjacent (-30°)', hint: 'Supporting surface tint' },
         { label: 'Adjacent (+30°)', hint: 'Secondary accent' },
       ];
@@ -290,77 +398,64 @@ export function getCoreRolesForHarmony(harmony: ColorHarmony): CoreColorRole[] {
         { label: 'Corner 4 (270°)', hint: 'Status & emphasis' },
       ];
     case 'custom':
-      return [];
+      return [
+        { label: 'Primary', hint: 'Main CTA & focal brand color' },
+        { label: 'Secondary Surface', hint: 'Sidebar & alternate panels' },
+        { label: 'Accent', hint: 'Badges, highlights & secondary actions' },
+      ];
   }
 }
 
 export function getHarmonyLabel(harmony?: ColorHarmony): string {
-  if (!harmony) return '60-30-10';
+  if (!harmony) return 'Analogous';
   return COLOR_HARMONIES.find((h) => h.id === harmony)?.label ?? harmony;
 }
 
 export function getHarmonyPolicySummary(harmony?: ColorHarmony): string {
   switch (harmony) {
     case 'monochromatic':
-      return 'Policy: Single hue across canvas, tonal borders, and status indicators.';
-    case 'analogous':
-      return 'Policy: -30° surface tint, 0° primary, +32° accent with smooth gradients.';
+      return 'Harmony: Single hue across canvas, tonal borders, and status indicators.';
     case 'complementary':
-      return 'Policy: 0° primary CTAs vs. 180° opposing secondary actions & badges.';
+      return 'Harmony: 0° primary CTAs vs. 180° opposing accent without equal-area clash.';
     case 'triadic':
-      return 'Policy: 0° primary, 120° accent, and 240° third-corner card/chart balance.';
+      return 'Harmony: 0° primary, 120° accent, and 240° third-corner card/chart balance.';
     case 'tetradic':
-      return 'Policy: 0° primary, 90° accent, 180° surface, and 270° warning/status channel.';
+      return 'Harmony: 0° primary, 90° accent, 180° surface, and 270° warning/status channel.';
     case 'custom':
-      return 'Policy: Full manual control over all 12 semantic UI tokens.';
-    case '60-30-10':
+      return 'Harmony: Free color selection without color-wheel constraints.';
+    case 'analogous':
     default:
-      return 'Policy: 60% neutral canvas, 30% surfaces/sidebar, 10% primary CTA & key metrics.';
+      return 'Harmony: -30° surface tint, 0° primary, +32° accent with smooth transitions.';
   }
 }
 
 /**
- * Generates a full Light + Dark UI token set following a specific color harmony rule.
+ * Generates a full Light + Dark UI token set following a specific Color Harmony rule
+ * and Distribution ratio (60-30-10, 70-20-10, or 80-15-5).
  */
 export function generatePaletteByHarmony(
   harmony: ColorHarmony,
-  baseHue?: number
+  baseHue?: number,
+  distribution: ColorDistribution = '60-30-10'
 ): { light: ThemeTokens; dark: ThemeTokens } {
   const hue = baseHue !== undefined ? ((baseHue % 360) + 360) % 360 : Math.floor(Math.random() * 360);
+  const tuning = getDistributionTuning(distribution);
+  const scaleSat = (base: number, scale: number) =>
+    Math.max(4, Math.min(90, Math.round(base * scale)));
+  const clampSat = (val: number) => Math.max(35, Math.min(92, val));
 
   let light: ThemeTokens;
 
   switch (harmony) {
-    case '60-30-10': {
-      // 60% clean neutral/warm-cool canvas, 30% muted slate-tinted surface/text, 10% vivid primary + accent
-      const primary = hslToHex(hue, 82, 46);
-      const accent = hslToHex((hue + 32) % 360, 84, 52);
-      light = {
-        background: hslToHex(hue, 12, 97),
-        surface: '#FFFFFF',
-        surfaceAlt: hslToHex(hue, 16, 93),
-        border: hslToHex(hue, 14, 86),
-        text: hslToHex(hue, 20, 14),
-        mutedText: hslToHex(hue, 14, 42),
-        primary,
-        onPrimary: getBestOnColor(primary),
-        accent,
-        success: '#16A34A',
-        warning: '#D97706',
-        danger: '#DC2626',
-      };
-      break;
-    }
-
     case 'monochromatic': {
       // All surfaces, borders, text, primary, and accent share the same hue
       const primary = hslToHex(hue, 76, 42);
-      const accent = hslToHex(hue, 64, 56);
+      const accent = hslToHex(hue, clampSat(64 + tuning.accentSatBoost), 56);
       light = {
-        background: hslToHex(hue, 42, 97),
+        background: hslToHex(hue, scaleSat(40, tuning.bgSatScale), tuning.bgLightness),
         surface: '#FFFFFF',
-        surfaceAlt: hslToHex(hue, 38, 93),
-        border: hslToHex(hue, 30, 86),
+        surfaceAlt: hslToHex(hue, scaleSat(36, tuning.secSatScale), tuning.secLightness),
+        border: hslToHex(hue, scaleSat(28, tuning.borderSatScale), tuning.borderLightness),
         text: hslToHex(hue, 45, 13),
         mutedText: hslToHex(hue, 26, 40),
         primary,
@@ -378,12 +473,12 @@ export function generatePaletteByHarmony(
       const surfaceHue = (hue + 330) % 360;
       const accentHue = (hue + 32) % 360;
       const primary = hslToHex(hue, 80, 46);
-      const accent = hslToHex(accentHue, 82, 52);
+      const accent = hslToHex(accentHue, clampSat(82 + tuning.accentSatBoost), 52);
       light = {
-        background: hslToHex(surfaceHue, 40, 97),
+        background: hslToHex(surfaceHue, scaleSat(38, tuning.bgSatScale), tuning.bgLightness),
         surface: '#FFFFFF',
-        surfaceAlt: hslToHex(surfaceHue, 36, 93),
-        border: hslToHex(surfaceHue, 26, 87),
+        surfaceAlt: hslToHex(surfaceHue, scaleSat(34, tuning.secSatScale), tuning.secLightness),
+        border: hslToHex(surfaceHue, scaleSat(26, tuning.borderSatScale), tuning.borderLightness),
         text: hslToHex(hue, 36, 14),
         mutedText: hslToHex(surfaceHue, 18, 42),
         primary,
@@ -400,12 +495,12 @@ export function generatePaletteByHarmony(
       // Opposite hues: 0° primary, 180° accent
       const compHue = (hue + 180) % 360;
       const primary = hslToHex(hue, 80, 45);
-      const accent = hslToHex(compHue, 78, 48);
+      const accent = hslToHex(compHue, clampSat(78 + tuning.accentSatBoost), 48);
       light = {
-        background: hslToHex(hue, 26, 97),
+        background: hslToHex(hue, scaleSat(24, tuning.bgSatScale), tuning.bgLightness),
         surface: '#FFFFFF',
-        surfaceAlt: hslToHex(compHue, 26, 95),
-        border: hslToHex(hue, 18, 87),
+        surfaceAlt: hslToHex(compHue, scaleSat(26, tuning.secSatScale), tuning.secLightness),
+        border: hslToHex(hue, scaleSat(18, tuning.borderSatScale), tuning.borderLightness),
         text: hslToHex(hue, 32, 13),
         mutedText: hslToHex(hue, 14, 42),
         primary,
@@ -423,12 +518,12 @@ export function generatePaletteByHarmony(
       const triad1 = (hue + 120) % 360;
       const triad2 = (hue + 240) % 360;
       const primary = hslToHex(hue, 78, 46);
-      const accent = hslToHex(triad1, 76, 46);
+      const accent = hslToHex(triad1, clampSat(76 + tuning.accentSatBoost), 46);
       light = {
-        background: hslToHex(triad2, 32, 97),
+        background: hslToHex(triad2, scaleSat(30, tuning.bgSatScale), tuning.bgLightness),
         surface: '#FFFFFF',
-        surfaceAlt: hslToHex(triad2, 28, 94),
-        border: hslToHex(triad2, 22, 87),
+        surfaceAlt: hslToHex(triad2, scaleSat(28, tuning.secSatScale), tuning.secLightness),
+        border: hslToHex(triad2, scaleSat(22, tuning.borderSatScale), tuning.borderLightness),
         text: hslToHex(hue, 34, 14),
         mutedText: hslToHex(triad2, 16, 42),
         primary,
@@ -447,12 +542,12 @@ export function generatePaletteByHarmony(
       const h180 = (hue + 180) % 360;
       const h270 = (hue + 270) % 360;
       const primary = hslToHex(hue, 78, 45);
-      const accent = hslToHex(h90, 76, 44);
+      const accent = hslToHex(h90, clampSat(76 + tuning.accentSatBoost), 44);
       light = {
-        background: hslToHex(h180, 28, 97),
+        background: hslToHex(h180, scaleSat(26, tuning.bgSatScale), tuning.bgLightness),
         surface: '#FFFFFF',
-        surfaceAlt: hslToHex(h270, 28, 94),
-        border: hslToHex(h180, 20, 87),
+        surfaceAlt: hslToHex(h270, scaleSat(28, tuning.secSatScale), tuning.secLightness),
+        border: hslToHex(h180, scaleSat(20, tuning.borderSatScale), tuning.borderLightness),
         text: hslToHex(hue, 32, 13),
         mutedText: hslToHex(h180, 16, 42),
         primary,
@@ -466,13 +561,14 @@ export function generatePaletteByHarmony(
     }
 
     case 'custom': {
+      // Free selection starting point without wheel lock
       const primary = hslToHex(hue, 78, 46);
-      const accent = hslToHex((hue + 40) % 360, 80, 52);
+      const accent = hslToHex((hue + 48) % 360, clampSat(80 + tuning.accentSatBoost), 50);
       light = {
-        background: hslToHex(hue, 30, 97),
+        background: hslToHex(hue, scaleSat(26, tuning.bgSatScale), tuning.bgLightness),
         surface: '#FFFFFF',
-        surfaceAlt: hslToHex(hue, 26, 94),
-        border: hslToHex(hue, 20, 87),
+        surfaceAlt: hslToHex(hue, scaleSat(26, tuning.secSatScale), tuning.secLightness),
+        border: hslToHex(hue, scaleSat(20, tuning.borderSatScale), tuning.borderLightness),
         text: hslToHex(hue, 32, 13),
         mutedText: hslToHex(hue, 15, 42),
         primary,
@@ -486,9 +582,12 @@ export function generatePaletteByHarmony(
     }
   }
 
+  const safeLight = autoFixContrast(light);
+  const safeDark = autoFixContrast(deriveDarkFromLight(safeLight, harmony, distribution));
+
   return {
-    light,
-    dark: deriveDarkFromLight(light, harmony),
+    light: safeLight,
+    dark: safeDark,
   };
 }
 
@@ -500,8 +599,6 @@ export function extractCoreColorsFromTokens(
   tokens: ThemeTokens
 ): string[] {
   switch (harmony) {
-    case '60-30-10':
-      return [tokens.background, tokens.surfaceAlt, tokens.primary];
     case 'monochromatic':
       return [tokens.primary];
     case 'complementary':
@@ -513,77 +610,43 @@ export function extractCoreColorsFromTokens(
     case 'tetradic':
       return [tokens.primary, tokens.accent, tokens.surfaceAlt, tokens.warning];
     case 'custom':
-      return [];
+      return [tokens.primary, tokens.surfaceAlt, tokens.accent];
   }
 }
 
 /**
- * Derives complete Light & Dark ThemeTokens from 1-4 core harmony colors.
+ * Derives complete Light & Dark ThemeTokens from 1-4 core harmony colors
+ * modulated by the chosen Distribution ratio.
  */
 export function deriveTokensFromCoreColors(
   harmony: ColorHarmony,
-  cores: string[]
+  cores: string[],
+  distribution: ColorDistribution = '60-30-10'
 ): { light: ThemeTokens; dark: ThemeTokens } {
   const safe = (idx: number, fallback: string) =>
     cores[idx] && /^#[0-9A-Fa-f]{6}$/.test(cores[idx]) ? cores[idx].toUpperCase() : fallback;
 
+  const tuning = getDistributionTuning(distribution);
+  const scaleSat = (base: number, scale: number) =>
+    Math.max(4, Math.min(90, Math.round(base * scale)));
+  const clampSat = (val: number) => Math.max(35, Math.min(92, val));
+
   let light: ThemeTokens;
 
   switch (harmony) {
-    case '60-30-10': {
-      // Strictly driven by 3 colors: 60% Dominant, 30% Secondary, 10% Accent
-      const dom60 = safe(0, '#F8F6F7');
-      const sec30 = safe(1, '#E8E3EC');
-      const acc10 = safe(2, '#FF3B7F');
-
-      const domLum = getRelativeLuminance(dom60);
-      const secHsl = hexToHsl(sec30);
-      const accHsl = hexToHsl(acc10);
-      const isDarkDom = domLum < 0.25;
-
-      const surface = isDarkDom
-        ? hslToHex(secHsl.h, Math.min(30, secHsl.s), Math.min(22, secHsl.l + 6))
-        : '#FFFFFF';
-      const text = isDarkDom ? '#F8FAFC' : hslToHex(secHsl.h, Math.min(35, secHsl.s + 10), 13);
-      const mutedText = isDarkDom
-        ? '#94A3B8'
-        : hslToHex(secHsl.h, Math.min(22, secHsl.s + 6), 42);
-      const border = hslToHex(
-        secHsl.h,
-        Math.min(26, secHsl.s),
-        isDarkDom ? 26 : Math.max(82, Math.min(90, secHsl.l - 6))
-      );
-
-      light = {
-        background: dom60,
-        surface,
-        surfaceAlt: sec30,
-        border,
-        text,
-        mutedText,
-        primary: acc10,
-        onPrimary: getBestOnColor(acc10),
-        accent: hslToHex((accHsl.h + 24) % 360, Math.max(60, accHsl.s), 50),
-        success: '#16A34A',
-        warning: '#D97706',
-        danger: '#DC2626',
-      };
-      break;
-    }
-
     case 'monochromatic': {
       const base = safe(0, '#0284C7');
       const h = hexToHsl(base).h;
       light = {
-        background: hslToHex(h, 42, 97),
+        background: hslToHex(h, scaleSat(40, tuning.bgSatScale), tuning.bgLightness),
         surface: '#FFFFFF',
-        surfaceAlt: hslToHex(h, 38, 93),
-        border: hslToHex(h, 30, 86),
+        surfaceAlt: hslToHex(h, scaleSat(36, tuning.secSatScale), tuning.secLightness),
+        border: hslToHex(h, scaleSat(28, tuning.borderSatScale), tuning.borderLightness),
         text: hslToHex(h, 45, 13),
         mutedText: hslToHex(h, 26, 40),
         primary: base,
         onPrimary: getBestOnColor(base),
-        accent: hslToHex(h, 64, 56),
+        accent: hslToHex(h, clampSat(64 + tuning.accentSatBoost), 54),
         success: hslToHex(h, 68, 30),
         warning: '#D97706',
         danger: '#DC2626',
@@ -597,10 +660,10 @@ export function deriveTokensFromCoreColors(
       const h1 = hexToHsl(c1).h;
       const h2 = hexToHsl(c2).h;
       light = {
-        background: hslToHex(h1, 26, 97),
+        background: hslToHex(h1, scaleSat(24, tuning.bgSatScale), tuning.bgLightness),
         surface: '#FFFFFF',
-        surfaceAlt: hslToHex(h2, 26, 95),
-        border: hslToHex(h1, 18, 87),
+        surfaceAlt: hslToHex(h2, scaleSat(26, tuning.secSatScale), tuning.secLightness),
+        border: hslToHex(h1, scaleSat(18, tuning.borderSatScale), tuning.borderLightness),
         text: hslToHex(h1, 32, 13),
         mutedText: hslToHex(h1, 14, 42),
         primary: c1,
@@ -618,14 +681,15 @@ export function deriveTokensFromCoreColors(
       const c2 = safe(1, '#FFEBF1');
       const c3 = safe(2, '#FF6B35');
       const h1 = hexToHsl(c1).h;
-      const h2 = hexToHsl(c2).h;
+      const h2Hsl = hexToHsl(c2);
+      const secLum = Math.max(88, Math.min(97, Math.round((h2Hsl.l + tuning.secLightness) / 2)));
       light = {
-        background: hslToHex(h2, 38, 97),
+        background: hslToHex(h2Hsl.h, scaleSat(36, tuning.bgSatScale), tuning.bgLightness),
         surface: '#FFFFFF',
-        surfaceAlt: c2,
-        border: hslToHex(h2, 26, 87),
+        surfaceAlt: distribution === '60-30-10' ? c2 : hslToHex(h2Hsl.h, scaleSat(Math.max(24, h2Hsl.s), tuning.secSatScale), secLum),
+        border: hslToHex(h2Hsl.h, scaleSat(26, tuning.borderSatScale), tuning.borderLightness),
         text: hslToHex(h1, 36, 14),
-        mutedText: hslToHex(h2, 18, 42),
+        mutedText: hslToHex(h2Hsl.h, 18, 42),
         primary: c1,
         onPrimary: getBestOnColor(c1),
         accent: c3,
@@ -641,14 +705,15 @@ export function deriveTokensFromCoreColors(
       const c2 = safe(1, '#EC4899');
       const c3 = safe(2, '#EEECFE');
       const h1 = hexToHsl(c1).h;
-      const h3 = hexToHsl(c3).h;
+      const h3Hsl = hexToHsl(c3);
+      const secLum = Math.max(88, Math.min(97, Math.round((h3Hsl.l + tuning.secLightness) / 2)));
       light = {
-        background: hslToHex(h3, 32, 97),
+        background: hslToHex(h3Hsl.h, scaleSat(30, tuning.bgSatScale), tuning.bgLightness),
         surface: '#FFFFFF',
-        surfaceAlt: c3,
-        border: hslToHex(h3, 22, 87),
+        surfaceAlt: distribution === '60-30-10' ? c3 : hslToHex(h3Hsl.h, scaleSat(Math.max(24, h3Hsl.s), tuning.secSatScale), secLum),
+        border: hslToHex(h3Hsl.h, scaleSat(22, tuning.borderSatScale), tuning.borderLightness),
         text: hslToHex(h1, 34, 14),
-        mutedText: hslToHex(h3, 16, 42),
+        mutedText: hslToHex(h3Hsl.h, 16, 42),
         primary: c1,
         onPrimary: getBestOnColor(c1),
         accent: c2,
@@ -665,14 +730,15 @@ export function deriveTokensFromCoreColors(
       const c3 = safe(2, '#EFF2E1');
       const c4 = safe(3, '#0284C7');
       const h1 = hexToHsl(c1).h;
-      const h3 = hexToHsl(c3).h;
+      const h3Hsl = hexToHsl(c3);
+      const secLum = Math.max(88, Math.min(97, Math.round((h3Hsl.l + tuning.secLightness) / 2)));
       light = {
-        background: hslToHex(h3, 28, 97),
+        background: hslToHex(h3Hsl.h, scaleSat(28, tuning.bgSatScale), tuning.bgLightness),
         surface: '#FFFFFF',
-        surfaceAlt: c3,
-        border: hslToHex(h3, 20, 87),
+        surfaceAlt: distribution === '60-30-10' ? c3 : hslToHex(h3Hsl.h, scaleSat(Math.max(22, h3Hsl.s), tuning.secSatScale), secLum),
+        border: hslToHex(h3Hsl.h, scaleSat(20, tuning.borderSatScale), tuning.borderLightness),
         text: hslToHex(h1, 32, 13),
-        mutedText: hslToHex(h3, 16, 42),
+        mutedText: hslToHex(h3Hsl.h, 16, 42),
         primary: c1,
         onPrimary: getBestOnColor(c1),
         accent: c2,
@@ -683,13 +749,38 @@ export function deriveTokensFromCoreColors(
       break;
     }
 
-    default:
-      return generatePaletteByHarmony('60-30-10');
+    case 'custom':
+    default: {
+      const c1 = safe(0, '#D91B5C');
+      const c2 = safe(1, '#F1ECF9');
+      const c3 = safe(2, '#0EA5E9');
+      const h1 = hexToHsl(c1).h;
+      const h2Hsl = hexToHsl(c2);
+      const secLum = Math.max(88, Math.min(97, Math.round((h2Hsl.l + tuning.secLightness) / 2)));
+      light = {
+        background: hslToHex(h2Hsl.h, scaleSat(26, tuning.bgSatScale), tuning.bgLightness),
+        surface: '#FFFFFF',
+        surfaceAlt: distribution === '60-30-10' ? c2 : hslToHex(h2Hsl.h, scaleSat(Math.max(20, h2Hsl.s), tuning.secSatScale), secLum),
+        border: hslToHex(h2Hsl.h, scaleSat(20, tuning.borderSatScale), tuning.borderLightness),
+        text: hslToHex(h1, 30, 13),
+        mutedText: hslToHex(h2Hsl.h, 16, 42),
+        primary: c1,
+        onPrimary: getBestOnColor(c1),
+        accent: c3,
+        success: '#16A34A',
+        warning: '#D97706',
+        danger: '#DC2626',
+      };
+      break;
+    }
   }
 
+  const safeLight = autoFixContrast(light);
+  const safeDark = autoFixContrast(deriveDarkFromLight(safeLight, harmony, distribution));
+
   return {
-    light,
-    dark: deriveDarkFromLight(light, harmony),
+    light: safeLight,
+    dark: safeDark,
   };
 }
 
@@ -697,7 +788,7 @@ export function deriveTokensFromCoreColors(
  * Generates a fresh, readable, candy-inspired UI palette.
  */
 export function generateHarmoniousPalette(): { light: ThemeTokens; dark: ThemeTokens } {
-  return generatePaletteByHarmony('60-30-10');
+  return generatePaletteByHarmony('analogous', undefined, '60-30-10');
 }
 
 export function getSwatchList(tokens: ThemeTokens): string[] {
@@ -965,7 +1056,9 @@ export function encodePaletteToUrlParam(palette: PaletteItem): string {
     d: palette.description,
     a: palette.author,
     ah: palette.authorHandle,
-    h: palette.harmony ?? '60-30-10',
+    h: palette.harmony ?? 'analogous',
+    dist: palette.distribution ?? '60-30-10',
+    tm: palette.tokenMode ?? 'auto',
     t: palette.tags,
     l: palette.light,
     dk: palette.dark,
@@ -1025,6 +1118,27 @@ export function decodePaletteFromUrlParam(encoded: string): PaletteItem | null {
       ? data.t.filter((tag): tag is string => typeof tag === 'string')
       : [];
 
+    const rawHarmony = data.h;
+    let harmony: ColorHarmony;
+    let distribution: ColorDistribution = isValidColorDistribution(data.dist)
+      ? data.dist
+      : '60-30-10';
+
+    if (rawHarmony === '60-30-10') {
+      harmony = 'analogous';
+      distribution = '60-30-10';
+    } else if (isValidColorHarmony(rawHarmony)) {
+      harmony = rawHarmony;
+    } else {
+      harmony = 'analogous';
+    }
+
+    const tokenMode: TokenMode = isValidTokenMode(data.tm)
+      ? data.tm
+      : harmony === 'custom'
+        ? 'custom'
+        : 'auto';
+
     return {
       id: typeof data.i === 'string' && data.i.trim() ? data.i : createId('shared'),
       name: data.n,
@@ -1037,7 +1151,9 @@ export function decodePaletteFromUrlParam(encoded: string): PaletteItem | null {
       authorHandle:
         typeof data.ah === 'string' && data.ah.trim() ? data.ah : '@shared',
       badge: 'Shared',
-      harmony: isValidColorHarmony(data.h) ? data.h : '60-30-10',
+      harmony,
+      distribution,
+      tokenMode,
       tags,
       light: normalizeThemeTokens(data.l),
       dark: normalizeThemeTokens(data.dk),

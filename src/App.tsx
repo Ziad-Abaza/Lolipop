@@ -24,6 +24,7 @@ import {
 } from './config/appConfig';
 import { SEED_COLLECTIONS, SEED_PALETTES } from './data/seedPalettes';
 import type {
+  ColorDistribution,
   ColorHarmony,
   PaletteCollection,
   PaletteItem,
@@ -31,14 +32,17 @@ import type {
   ThemeMode,
 } from './types/palette';
 import {
+  COLOR_DISTRIBUTIONS,
   COLOR_HARMONIES,
   decodePaletteFromUrlParam,
   encodePaletteToUrlParam,
 } from './utils/color';
 import {
+  isValidColorDistribution,
   isValidColorHarmony,
   isValidPaletteCollection,
   isValidPaletteItem,
+  migratePaletteItem,
   parseStoredList,
   safeTimestamp,
 } from './utils/validation';
@@ -87,7 +91,7 @@ export function App() {
         isValidPaletteItem,
         SEED_PALETTES,
         'palettes'
-      );
+      ).map(migratePaletteItem);
     } catch (err) {
       console.warn('[Lolipop] Unable to access localStorage for palettes:', err);
       return SEED_PALETTES;
@@ -113,6 +117,7 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState<string>('All');
   const [selectedHarmony, setSelectedHarmony] = useState<ColorHarmony | 'All'>('All');
+  const [selectedDistribution, setSelectedDistribution] = useState<ColorDistribution | 'All'>('All');
   const [sortBy, setSortBy] = useState<SortOption>('trending');
 
   // Modals
@@ -430,6 +435,12 @@ export function App() {
       .filter((p) => {
         if (selectedTag !== 'All' && !p.tags.includes(selectedTag)) return false;
         if (selectedHarmony !== 'All' && p.harmony !== selectedHarmony) return false;
+        if (
+          selectedDistribution !== 'All' &&
+          (p.distribution ?? '60-30-10') !== selectedDistribution
+        ) {
+          return false;
+        }
         if (!searchQuery.trim()) return true;
         const q = searchQuery.toLowerCase();
         const hexMatches =
@@ -448,7 +459,7 @@ export function App() {
         if (sortBy === 'discussed') return b.comments.length - a.comments.length;
         return safeTimestamp(b.createdAt) - safeTimestamp(a.createdAt);
       });
-  }, [palettes, selectedTag, selectedHarmony, searchQuery, sortBy]);
+  }, [palettes, selectedTag, selectedHarmony, selectedDistribution, searchQuery, sortBy]);
 
   const savedAndOwnedPalettes = useMemo(() => {
     return palettes.filter((p) => p.bookmarkedByMe || p.isOwned);
@@ -695,6 +706,30 @@ export function App() {
                   </div>
                   <div className="relative">
                     <select
+                      aria-label="Filter by color distribution"
+                      value={selectedDistribution}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedDistribution(
+                          val === 'All' || isValidColorDistribution(val) ? val : 'All'
+                        );
+                      }}
+                      className="appearance-none h-9.5 pl-3 pr-8 rounded-xl border border-[#DFD9EC] bg-white text-sm font-medium text-[#181523] hover:border-[#C9C0DE] transition-colors cursor-pointer"
+                    >
+                      <option value="All">All Ratios</option>
+                      {COLOR_DISTRIBUTIONS.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.shortLabel}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="w-3.5 h-3.5 text-[#5C5470] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <div className="relative">
+                    <select
                       aria-label="Sort palettes"
                       value={sortBy}
                       onChange={(e) => {
@@ -746,6 +781,7 @@ export function App() {
                     setSearchQuery('');
                     setSelectedTag('All');
                     setSelectedHarmony('All');
+                    setSelectedDistribution('All');
                   }}
                   className="px-4 py-2 rounded-xl bg-[#181523] text-white text-xs font-semibold hover:bg-[#2B263D] transition-colors cursor-pointer"
                 >

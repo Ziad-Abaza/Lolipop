@@ -14,6 +14,7 @@ import { UI_TIMINGS } from '../config/appConfig';
 import { useTransientValue } from '../hooks/useTransientValue';
 import {
   extractCoreColorsFromTokens,
+  getDistributionLabel,
   getHarmonyLabel,
   getSwatchList,
 } from '../utils/color';
@@ -90,7 +91,7 @@ export const PaletteCard: React.FC<PaletteCardProps> = memo(({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
             {!palette.isPublished && (
               <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/15 text-amber-800">
                 Draft
@@ -105,6 +106,14 @@ export const PaletteCard: React.FC<PaletteCardProps> = memo(({
                 {palette.badge}
               </span>
             ) : null}
+            {palette.distribution && (
+              <span
+                className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[#FAF9FC] border border-[#E7E3F0] text-[#5C5470]"
+                title="Color Distribution Ratio"
+              >
+                {getDistributionLabel(palette.distribution)}
+              </span>
+            )}
           </div>
         </div>
 

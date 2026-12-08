@@ -47,7 +47,8 @@ export const MiniUiPreview: React.FC<MiniUiPreviewProps> = ({
   };
 
   const isExpanded = size === 'expanded';
-  const harmony = palette.harmony ?? '60-30-10';
+  const harmony = palette.harmony ?? 'analogous';
+  const distribution = palette.distribution ?? '60-30-10';
 
   type DashTab = 'Overview' | 'Analytics' | 'Queue' | 'Settings';
   type LandingTab = 'Product' | 'Pricing' | 'Docs';
@@ -60,10 +61,13 @@ export const MiniUiPreview: React.FC<MiniUiPreviewProps> = ({
   const [settingAutoSync, setSettingAutoSync] = useState(false);
 
   const isMono = harmony === 'monochromatic';
+  const isAnalogous = harmony === 'analogous';
   const isComplementary = harmony === 'complementary';
   const isTriadic = harmony === 'triadic';
   const isTetradic = harmony === 'tetradic';
-  const is603010 = harmony === '60-30-10';
+
+  const is603010 = distribution === '60-30-10';
+  const is80155 = distribution === '80-15-5';
   const triad3Color = getVividFromSurface(t.surfaceAlt, themeMode === 'dark');
 
   // Solid primary CTA guarantees contrast of onPrimary against primary across all palettes
@@ -72,17 +76,24 @@ export const MiniUiPreview: React.FC<MiniUiPreviewProps> = ({
     color: t.onPrimary,
   };
 
-  const sidebarBg = is603010 || isMono ? t.surfaceAlt : t.surface;
+  // Distribution governs surface area ratio:
+  // - 60-30-10: strong 30% secondary presence (sidebar + secondary panels in surfaceAlt)
+  // - 70-20-10: balanced 20% secondary (sidebar in surfaceAlt, main rows in surface)
+  // - 80-15-5: 80% dominant canvas/surface, minimal 15% secondary, 5% restrained accent
+  const sidebarBg = is80155 ? t.surface : t.surfaceAlt;
+  const secondaryPanelBg = is80155 ? t.surface : t.surfaceAlt;
+  const actionRowBg = is603010 && !isExpanded ? t.surfaceAlt : t.surface;
   const cardBorderColor = t.border;
 
-  const kpi1BadgeColor = t.primary;
-  const kpi2BadgeColor = isMono
-    ? t.accent
-    : isComplementary || isTriadic || isTetradic
-      ? t.accent
-      : is603010
-        ? t.mutedText
+  const kpi1BadgeColor = is80155 ? t.mutedText : t.primary;
+  const kpi2BadgeColor = is80155
+    ? t.mutedText
+    : isMono
+      ? t.primary
+      : isComplementary || isTriadic || isTetradic || isAnalogous
+        ? t.accent
         : t.success;
+  const eyebrowColor = is80155 ? t.primary : isMono ? t.primary : t.accent;
 
   const secondaryBtnStyle: React.CSSProperties = {
     backgroundColor: t.surfaceAlt,
@@ -261,7 +272,7 @@ export const MiniUiPreview: React.FC<MiniUiPreviewProps> = ({
               <div>
                 <div
                   className="text-[10px] font-semibold uppercase tracking-[0.08em] mb-2"
-                  style={{ color: isMono ? t.primary : t.accent }}
+                  style={{ color: eyebrowColor }}
                 >
                   {domain.heroEyebrow}
                 </div>
@@ -328,7 +339,7 @@ export const MiniUiPreview: React.FC<MiniUiPreviewProps> = ({
             <div
               className="md:col-span-5 rounded-xl border p-4 flex flex-col justify-between gap-3"
               style={{
-                backgroundColor: t.surfaceAlt,
+                backgroundColor: secondaryPanelBg,
                 borderColor: cardBorderColor,
               }}
             >
@@ -390,7 +401,7 @@ export const MiniUiPreview: React.FC<MiniUiPreviewProps> = ({
             >
               <div
                 className="text-[10px] font-semibold uppercase tracking-[0.08em] mb-1.5"
-                style={{ color: isMono ? t.primary : t.accent }}
+                style={{ color: eyebrowColor }}
               >
                 {domain.heroEyebrow}
               </div>
@@ -430,7 +441,7 @@ export const MiniUiPreview: React.FC<MiniUiPreviewProps> = ({
               <div
                 className="rounded-lg border px-2.5 py-2 flex items-center justify-between gap-2"
                 style={{
-                  backgroundColor: t.surfaceAlt,
+                  backgroundColor: secondaryPanelBg,
                   borderColor: cardBorderColor,
                 }}
               >
@@ -451,7 +462,7 @@ export const MiniUiPreview: React.FC<MiniUiPreviewProps> = ({
               <div
                 className="rounded-lg border px-2.5 py-2 flex items-center justify-between gap-2"
                 style={{
-                  backgroundColor: t.surfaceAlt,
+                  backgroundColor: secondaryPanelBg,
                   borderColor: cardBorderColor,
                 }}
               >
@@ -683,13 +694,15 @@ export const MiniUiPreview: React.FC<MiniUiPreviewProps> = ({
                       backgroundColor:
                         i === 5
                           ? t.primary
-                          : i % 2 === 0
-                            ? is603010
-                              ? hexWithAlpha(t.primary, 0.28)
-                              : t.accent
-                            : isTriadic && i === 3
-                              ? triad3Color
-                              : hexWithAlpha(t.primary, 0.35),
+                          : is80155
+                            ? hexWithAlpha(t.primary, 0.22)
+                            : i % 2 === 0
+                              ? t.accent
+                              : isTriadic && i === 3
+                                ? triad3Color
+                                : isTetradic && i === 3
+                                  ? t.warning
+                                  : hexWithAlpha(t.primary, 0.35),
                     }}
                   />
                   <span className="text-[9px]" style={{ color: t.mutedText }}>
@@ -837,7 +850,7 @@ export const MiniUiPreview: React.FC<MiniUiPreviewProps> = ({
                 <div
                   className="md:col-span-5 rounded-xl border p-3 flex items-center justify-between gap-3"
                   style={{
-                    backgroundColor: t.surfaceAlt,
+                    backgroundColor: secondaryPanelBg,
                     borderColor: cardBorderColor,
                   }}
                 >
@@ -877,7 +890,7 @@ export const MiniUiPreview: React.FC<MiniUiPreviewProps> = ({
             <div
               className={`rounded-xl border ${isExpanded ? 'p-3.5' : 'px-3 py-2.5'}`}
               style={{
-                backgroundColor: isExpanded ? t.surface : t.surfaceAlt,
+                backgroundColor: actionRowBg,
                 borderColor: cardBorderColor,
               }}
             >

@@ -16,14 +16,17 @@ import {
   Save,
 } from 'lucide-react';
 import type {
+  ColorDistribution,
   ColorHarmony,
   PaletteItem,
   PreviewMode,
   ThemeMode,
   ThemeTokens,
+  TokenMode,
 } from '../types/palette';
 import {
   autoFixContrast,
+  COLOR_DISTRIBUTIONS,
   COLOR_HARMONIES,
   deriveDarkFromLight,
   deriveTokensFromCoreColors,
@@ -31,11 +34,15 @@ import {
   generatePaletteByHarmony,
   getBestOnColor,
   getCoreRolesForHarmony,
+  getDistributionLabel,
+  getDistributionPolicySummary,
+  getDistributionRatios,
   getHarmonyPolicySummary,
   hexToHsl,
   normalizeHex,
   parseImportedTokens,
 } from '../utils/color';
+import { migratePaletteItem } from '../utils/validation';
 import { CURRENT_USER, createId } from '../config/appConfig';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { MiniUiPreview } from './MiniUiPreview';
@@ -74,49 +81,60 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
   const dialogRef = useRef<HTMLDivElement>(null);
   useModalAccessibility(isOpen, onClose, dialogRef);
 
-  const [initialGenerated] = useState(() => generatePaletteByHarmony('60-30-10'));
+  const [migratedInitial] = useState(() =>
+    initialPalette ? migratePaletteItem(initialPalette) : null
+  );
+  const [initialGenerated] = useState(() =>
+    generatePaletteByHarmony('analogous', undefined, '60-30-10')
+  );
   const [draftMeta] = useState(() => ({
     id:
-      initialPalette && initialPalette.isOwned
-        ? initialPalette.id
+      migratedInitial && migratedInitial.isOwned
+        ? migratedInitial.id
         : createId('pal'),
     createdAt:
-      initialPalette && initialPalette.isOwned
-        ? initialPalette.createdAt
+      migratedInitial && migratedInitial.isOwned
+        ? migratedInitial.createdAt
         : new Date().toISOString(),
   }));
 
   const [name, setName] = useState(() => {
-    if (!initialPalette) return 'Cotton Candy Cloud';
-    return initialPalette.isOwned ? initialPalette.name : `${initialPalette.name} Remix`;
+    if (!migratedInitial) return 'Cotton Candy Cloud';
+    return migratedInitial.isOwned ? migratedInitial.name : `${migratedInitial.name} Remix`;
   });
   const [description, setDescription] = useState(() =>
-    initialPalette
-      ? initialPalette.description
+    migratedInitial
+      ? migratedInitial.description
       : 'A fresh, high-contrast UI palette crafted in Lolipop Studio for modern web apps.'
   );
   const [tagsText, setTagsText] = useState(() =>
-    initialPalette ? initialPalette.tags.join(', ') : 'Candy, SaaS, Modern'
+    migratedInitial ? migratedInitial.tags.join(', ') : 'Candy, SaaS, Modern'
   );
   const [harmony, setHarmony] = useState<ColorHarmony>(
-    () => initialPalette?.harmony ?? '60-30-10'
+    () => migratedInitial?.harmony ?? 'analogous'
+  );
+  const [distribution, setDistribution] = useState<ColorDistribution>(
+    () => migratedInitial?.distribution ?? '60-30-10'
+  );
+  const [tokenMode, setTokenMode] = useState<TokenMode>(
+    () => migratedInitial?.tokenMode ?? 'auto'
   );
   const [coreColors, setCoreColors] = useState<string[]>(() => {
-    const h = initialPalette?.harmony ?? '60-30-10';
-    if (initialPalette?.coreColors?.length) return initialPalette.coreColors;
+    const h = migratedInitial?.harmony ?? 'analogous';
+    if (migratedInitial?.coreColors?.length) return migratedInitial.coreColors;
     return extractCoreColorsFromTokens(
       h,
-      initialPalette ? initialPalette.light : initialGenerated.light
+      migratedInitial ? migratedInitial.light : initialGenerated.light
     );
   });
   const [showAdvancedTokens, setShowAdvancedTokens] = useState(
-    () => (initialPalette?.harmony ?? '60-30-10') === 'custom'
+    () => (migratedInitial?.tokenMode ?? 'auto') === 'custom'
   );
   const [light, setLight] = useState<ThemeTokens>(() =>
-    initialPalette ? { ...initialPalette.light } : initialGenerated.light
+    migratedInitial ? { ...migratedInitial.light } : initialGenerated.light
   );
   const [dark, setDark] = useState<ThemeTokens>(() =>
-    initialPalette ? { ...initialPalette.dark } : initialGenerated.dark
+    migratedInitial ? { ...migratedInitial.dark } : initialGenerated.dark
   );
   const [previewMode, setPreviewMode] = useState<PreviewMode>('dashboard');
   const [themeMode, setThemeMode] = useState<ThemeMode>('light');
@@ -130,9 +148,11 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
   const activeTokens = themeMode === 'light' ? light : dark;
   const currentHarmonyMeta = COLOR_HARMONIES.find((h) => h.id === harmony);
   const coreRoles = getCoreRolesForHarmony(harmony);
+  const [domRatio, secRatio, accRatio] = getDistributionRatios(distribution);
 
   const updateToken = (key: keyof ThemeTokens, value: string) => {
     const normalized = value.startsWith('#') && value.length === 7 ? value.toUpperCase() : value;
+    setTokenMode('custom');
     if (themeMode === 'light') {
       setLight((prev) => {
         const next = { ...prev, [key]: normalized };
@@ -153,25 +173,42 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
   };
 
   const handleRandomize = () => {
-    const fresh = generatePaletteByHarmony(harmony);
+    const fresh = generatePaletteByHarmony(harmony, undefined, distribution);
     setLight(fresh.light);
     setDark(fresh.dark);
     setCoreColors(extractCoreColorsFromTokens(harmony, fresh.light));
+    setTokenMode('auto');
   };
 
   const handleSelectHarmony = (nextHarmony: ColorHarmony) => {
     setHarmony(nextHarmony);
-    if (nextHarmony === 'custom') {
-      setShowAdvancedTokens(true);
-      setCoreColors([]);
-      return;
-    }
-    setShowAdvancedTokens(false);
     const currentHue = hexToHsl(light.primary).h;
-    const regenerated = generatePaletteByHarmony(nextHarmony, currentHue);
-    setLight(regenerated.light);
-    setDark(regenerated.dark);
+    const regenerated = generatePaletteByHarmony(nextHarmony, currentHue, distribution);
     setCoreColors(extractCoreColorsFromTokens(nextHarmony, regenerated.light));
+    if (tokenMode === 'auto') {
+      setLight(regenerated.light);
+      setDark(regenerated.dark);
+    }
+  };
+
+  const handleSelectDistribution = (nextDist: ColorDistribution) => {
+    setDistribution(nextDist);
+    if (tokenMode === 'auto') {
+      const derived = deriveTokensFromCoreColors(harmony, coreColors, nextDist);
+      setLight(derived.light);
+      setDark(derived.dark);
+    }
+  };
+
+  const handleSelectTokenMode = (nextMode: TokenMode) => {
+    setTokenMode(nextMode);
+    if (nextMode === 'custom') {
+      setShowAdvancedTokens(true);
+    } else {
+      const derived = deriveTokensFromCoreColors(harmony, coreColors, distribution);
+      setLight(derived.light);
+      setDark(derived.dark);
+    }
   };
 
   const handleCoreColorChange = (index: number, value: string) => {
@@ -179,14 +216,15 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
     const nextCores = coreColors.map((c, i) => (i === index ? normalized : c));
     setCoreColors(nextCores);
     if (/^#[0-9A-Fa-f]{6}$/.test(normalized)) {
-      const derived = deriveTokensFromCoreColors(harmony, nextCores);
+      setTokenMode('auto');
+      const derived = deriveTokensFromCoreColors(harmony, nextCores, distribution);
       setLight(derived.light);
       setDark(derived.dark);
     }
   };
 
   const handleSyncDark = () => {
-    setDark(deriveDarkFromLight(light, harmony));
+    setDark(deriveDarkFromLight(light, harmony, distribution));
     setThemeMode('dark');
   };
 
@@ -199,29 +237,35 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
   };
 
   const handleReset = () => {
-    if (initialPalette) {
-      const isRemix = !initialPalette.isOwned;
-      const h = initialPalette.harmony ?? '60-30-10';
-      setName(isRemix ? `${initialPalette.name} Remix` : initialPalette.name);
-      setDescription(initialPalette.description);
-      setTagsText(initialPalette.tags.join(', '));
+    if (migratedInitial) {
+      const isRemix = !migratedInitial.isOwned;
+      const h = migratedInitial.harmony ?? 'analogous';
+      const dist = migratedInitial.distribution ?? '60-30-10';
+      const tm = migratedInitial.tokenMode ?? 'auto';
+      setName(isRemix ? `${migratedInitial.name} Remix` : migratedInitial.name);
+      setDescription(migratedInitial.description);
+      setTagsText(migratedInitial.tags.join(', '));
       setHarmony(h);
+      setDistribution(dist);
+      setTokenMode(tm);
       setCoreColors(
-        initialPalette.coreColors?.length
-          ? initialPalette.coreColors
-          : extractCoreColorsFromTokens(h, initialPalette.light)
+        migratedInitial.coreColors?.length
+          ? migratedInitial.coreColors
+          : extractCoreColorsFromTokens(h, migratedInitial.light)
       );
-      setShowAdvancedTokens(h === 'custom');
-      setLight({ ...initialPalette.light });
-      setDark({ ...initialPalette.dark });
+      setShowAdvancedTokens(tm === 'custom');
+      setLight({ ...migratedInitial.light });
+      setDark({ ...migratedInitial.dark });
     } else {
       setName('Cotton Candy Cloud');
       setDescription(
         'A fresh, high-contrast UI palette crafted in Lolipop Studio for modern web apps.'
       );
       setTagsText('Candy, SaaS, Modern');
-      setHarmony('60-30-10');
-      setCoreColors(extractCoreColorsFromTokens('60-30-10', initialGenerated.light));
+      setHarmony('analogous');
+      setDistribution('60-30-10');
+      setTokenMode('auto');
+      setCoreColors(extractCoreColorsFromTokens('analogous', initialGenerated.light));
       setShowAdvancedTokens(false);
       setLight(initialGenerated.light);
       setDark(initialGenerated.dark);
@@ -243,12 +287,11 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
     if (parsed.dark) {
       setDark({ ...dark, ...parsed.dark });
     } else {
-      setDark(deriveDarkFromLight(mergedLight, 'custom'));
+      setDark(deriveDarkFromLight(mergedLight, harmony, distribution));
     }
     if (parsed.name) setName(parsed.name);
-    setHarmony('custom');
+    setTokenMode('custom');
     setShowAdvancedTokens(true);
-    setCoreColors([]);
     setShowImport(false);
     setImportText('');
   };
@@ -276,6 +319,8 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
     authorHandle: CURRENT_USER.handle,
     badge: 'Studio',
     harmony,
+    distribution,
+    tokenMode,
     coreColors: coreColors.length > 0 ? coreColors.map((c) => normalizeHex(c)) : undefined,
     tags: tagsText
       .split(',')
@@ -526,10 +571,11 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
               </div>
             </div>
 
+            {/* Step 1: Color Harmony (Wheel Selection) */}
             <div className="border-t border-[#F0ECF8] pt-3">
               <div className="flex items-center justify-between gap-2 mb-2">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#5C5470]">
-                  Color Harmony Rule
+                  1. Color Harmony
                 </span>
                 <span className="text-[10px] font-medium text-[#5C5470]">
                   {currentHarmonyMeta?.shortLabel}
@@ -558,39 +604,18 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
               <p className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-[#FAF9FC] border border-[#ECE8F4] text-[10px] font-medium text-[#4C465C]">
                 {getHarmonyPolicySummary(harmony)}
               </p>
-            </div>
 
-            {/* Core Rule-Based Colors (e.g. 3 colors for 60-30-10, 1 for Mono, 2 for Comp, etc.) */}
-            {harmony !== 'custom' && (
-              <div className="border-t border-[#F0ECF8] pt-3">
-                <div className="flex items-center justify-between gap-2 mb-2.5">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#5C5470]">
-                    Core Rule Colors ({coreRoles.length})
-                  </span>
-                  <span className="text-[10px] font-medium text-[#5C5470]">
-                    Auto-derives UI &amp; Dark mode
-                  </span>
-                </div>
-
-                {/* Proportional bar preview for 60-30-10 */}
-                {harmony === '60-30-10' && coreColors.length === 3 && (
-                  <div className="flex h-3 w-full rounded-full overflow-hidden border border-black/10 mb-3">
-                    <div
-                      style={{ width: '60%', backgroundColor: coreColors[0] }}
-                      title={`60% Dominant: ${coreColors[0]}`}
-                    />
-                    <div
-                      style={{ width: '30%', backgroundColor: coreColors[1] }}
-                      title={`30% Secondary: ${coreColors[1]}`}
-                    />
-                    <div
-                      style={{ width: '10%', backgroundColor: coreColors[2] }}
-                      title={`10% Accent: ${coreColors[2]}`}
-                    />
+              {/* Core Harmony Colors */}
+              {coreRoles.length > 0 && (
+                <div className="mt-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#645E75]">
+                      Core Harmony Colors ({coreRoles.length})
+                    </span>
+                    <span className="text-[10px] text-[#645E75]">
+                      {tokenMode === 'auto' ? 'Auto-derives 12 tokens' : 'Manual tokens active'}
+                    </span>
                   </div>
-                )}
-
-                <div className="space-y-2">
                   {coreRoles.map((role, idx) => {
                     const val = coreColors[idx] ?? '#000000';
                     const safeHex = /^#[0-9A-Fa-f]{6}$/.test(val) ? val : normalizeHex(val);
@@ -607,15 +632,8 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
                           className="w-8 h-8 rounded-lg border border-black/10 cursor-pointer bg-transparent p-0 shrink-0"
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-semibold text-[#181523]">
-                              {role.label}
-                            </span>
-                            {role.ratio && (
-                              <span className="px-1.5 py-0.5 rounded bg-[#181523]/8 text-[10px] font-bold text-[#181523]">
-                                {role.ratio}
-                              </span>
-                            )}
+                          <div className="text-xs font-semibold text-[#181523]">
+                            {role.label}
                           </div>
                           <div className="text-[10px] text-[#645E75]">{role.hint}</div>
                         </div>
@@ -630,19 +648,129 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
                     );
                   })}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
-            {/* Full 12 Semantic Tokens (shown directly for 'custom', or collapsible for rule-based modes) */}
+            {/* Step 2: Distribution (Surface & Accent Proportions) */}
             <div className="border-t border-[#F0ECF8] pt-3">
-              {harmony !== 'custom' ? (
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#5C5470]">
+                  2. Distribution
+                </span>
+                <span className="text-[10px] font-semibold text-[#181523]">
+                  {getDistributionLabel(distribution)}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 mb-2.5">
+                {COLOR_DISTRIBUTIONS.map((dist) => (
+                  <button
+                    key={dist.id}
+                    type="button"
+                    onClick={() => handleSelectDistribution(dist.id)}
+                    title={dist.description}
+                    className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      distribution === dist.id
+                        ? 'bg-[#181523] text-white border-[#181523]'
+                        : 'bg-[#FAF9FC] text-[#4C465C] border-[#E7E3F0] hover:bg-[#F0ECF8]'
+                    }`}
+                  >
+                    {dist.shortLabel}
+                  </button>
+                ))}
+              </div>
+
+              {/* Dynamic Proportional Bar */}
+              <div
+                className="flex h-3.5 w-full rounded-full overflow-hidden border border-black/10 mb-2"
+                role="img"
+                aria-label={`Color distribution: ${domRatio}% dominant, ${secRatio}% secondary, ${accRatio}% accent`}
+              >
+                <div
+                  className="transition-all duration-200"
+                  style={{ width: `${domRatio}%`, backgroundColor: activeTokens.background }}
+                  title={`${domRatio}% Dominant (${activeTokens.background})`}
+                />
+                <div
+                  className="transition-all duration-200"
+                  style={{ width: `${secRatio}%`, backgroundColor: activeTokens.surfaceAlt }}
+                  title={`${secRatio}% Secondary (${activeTokens.surfaceAlt})`}
+                />
+                <div
+                  className="transition-all duration-200"
+                  style={{ width: `${accRatio}%`, backgroundColor: activeTokens.primary }}
+                  title={`${accRatio}% Accent (${activeTokens.primary})`}
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 text-[10px] text-[#5C5470] mb-1.5">
+                <div className="flex items-center gap-1.5 truncate">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
+                    style={{ backgroundColor: activeTokens.background }}
+                  />
+                  <span className="truncate font-medium">{domRatio}% Canvas</span>
+                </div>
+                <div className="flex items-center gap-1.5 truncate">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
+                    style={{ backgroundColor: activeTokens.surfaceAlt }}
+                  />
+                  <span className="truncate font-medium">{secRatio}% Secondary</span>
+                </div>
+                <div className="flex items-center gap-1.5 truncate">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
+                    style={{ backgroundColor: activeTokens.primary }}
+                  />
+                  <span className="truncate font-medium">{accRatio}% Accent</span>
+                </div>
+              </div>
+
+              <p className="text-[10px] text-[#5C5470] leading-snug">
+                {getDistributionPolicySummary(distribution)}
+              </p>
+            </div>
+
+            {/* Step 3: Design Tokens (12 Derived vs Custom Tokens) */}
+            <div className="border-t border-[#F0ECF8] pt-3">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#5C5470]">
+                  3. Design Tokens (12)
+                </span>
+                <div className="inline-flex items-center rounded-lg bg-[#FAF9FC] border border-[#E7E3F0] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTokenMode('auto')}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                      tokenMode === 'auto'
+                        ? 'bg-[#181523] text-white'
+                        : 'text-[#5C5470] hover:text-[#181523]'
+                    }`}
+                  >
+                    Auto (12)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTokenMode('custom')}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                      tokenMode === 'custom'
+                        ? 'bg-[#181523] text-white'
+                        : 'text-[#5C5470] hover:text-[#181523]'
+                    }`}
+                  >
+                    Custom Tokens
+                  </button>
+                </div>
+              </div>
+
+              {tokenMode === 'auto' ? (
                 <button
                   type="button"
                   onClick={() => setShowAdvancedTokens((v) => !v)}
-                  className="w-full flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#645E75] hover:text-[#181523] cursor-pointer py-1"
+                  className="w-full flex items-center justify-between text-[11px] font-semibold text-[#645E75] hover:text-[#181523] cursor-pointer py-1"
                 >
                   <span>
-                    Fine-tune 12 UI Tokens ({themeMode === 'light' ? 'Light' : 'Dark'})
+                    Inspect / Override 12 Tokens ({themeMode === 'light' ? 'Light' : 'Dark'})
                   </span>
                   {showAdvancedTokens ? (
                     <ChevronUp className="w-4 h-4" aria-hidden="true" />
@@ -651,13 +779,13 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
                   )}
                 </button>
               ) : (
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[#8A839C] mb-2.5">
-                  {themeMode === 'light' ? 'Light Mode Tokens (12)' : 'Dark Mode Tokens (12)'}
+                <div className="text-[10px] font-medium text-[#5C5470] mb-2">
+                  Manual override active for {themeMode === 'light' ? 'Light' : 'Dark'} mode (12 tokens).
                 </div>
               )}
 
-              {(harmony === 'custom' || showAdvancedTokens) && (
-                <div className="grid grid-cols-2 gap-2.5 mt-2.5">
+              {(tokenMode === 'custom' || showAdvancedTokens) && (
+                <div className="grid grid-cols-2 gap-2.5 mt-2">
                   {TOKEN_FIELDS.map(({ key, label }) => {
                     const val = activeTokens[key];
                     const safeHex = /^#[0-9A-Fa-f]{6}$/.test(val) ? val : normalizeHex(val);
