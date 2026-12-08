@@ -36,6 +36,7 @@ import {
   normalizeHex,
   parseImportedTokens,
 } from '../utils/color';
+import { CURRENT_USER, createId } from '../config/appConfig';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { MiniUiPreview } from './MiniUiPreview';
 import { WcagAuditPanel } from './WcagAuditPanel';
@@ -78,7 +79,7 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
     id:
       initialPalette && initialPalette.isOwned
         ? initialPalette.id
-        : `pal-${Date.now().toString(36)}`,
+        : createId('pal'),
     createdAt:
       initialPalette && initialPalette.isOwned
         ? initialPalette.createdAt
@@ -127,6 +128,8 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
   if (!isOpen) return null;
 
   const activeTokens = themeMode === 'light' ? light : dark;
+  const currentHarmonyMeta = COLOR_HARMONIES.find((h) => h.id === harmony);
+  const coreRoles = getCoreRolesForHarmony(harmony);
 
   const updateToken = (key: keyof ThemeTokens, value: string) => {
     const normalized = value.startsWith('#') && value.length === 7 ? value.toUpperCase() : value;
@@ -269,11 +272,11 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
     id: draftMeta.id,
     name: name.trim() || 'Untitled Palette',
     description: description.trim() || 'Custom palette created in Lolipop Studio.',
-    author: 'You',
-    authorHandle: '@creator',
+    author: CURRENT_USER.name,
+    authorHandle: CURRENT_USER.handle,
     badge: 'Studio',
     harmony,
-    coreColors: coreColors.length > 0 ? coreColors : undefined,
+    coreColors: coreColors.length > 0 ? coreColors.map((c) => normalizeHex(c)) : undefined,
     tags: tagsText
       .split(',')
       .map((t) => t.trim())
@@ -529,7 +532,7 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
                   Color Harmony Rule
                 </span>
                 <span className="text-[10px] font-medium text-[#5C5470]">
-                  {COLOR_HARMONIES.find((h) => h.id === harmony)?.shortLabel}
+                  {currentHarmonyMeta?.shortLabel}
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 mb-2">
@@ -550,7 +553,7 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
                 ))}
               </div>
               <p className="text-[11px] text-[#5C5470] leading-snug">
-                {COLOR_HARMONIES.find((h) => h.id === harmony)?.description}
+                {currentHarmonyMeta?.description}
               </p>
               <p className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-[#FAF9FC] border border-[#ECE8F4] text-[10px] font-medium text-[#4C465C]">
                 {getHarmonyPolicySummary(harmony)}
@@ -562,7 +565,7 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
               <div className="border-t border-[#F0ECF8] pt-3">
                 <div className="flex items-center justify-between gap-2 mb-2.5">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[#5C5470]">
-                    Core Rule Colors ({getCoreRolesForHarmony(harmony).length})
+                    Core Rule Colors ({coreRoles.length})
                   </span>
                   <span className="text-[10px] font-medium text-[#5C5470]">
                     Auto-derives UI &amp; Dark mode
@@ -588,7 +591,7 @@ export const PaletteStudioModal: React.FC<PaletteStudioModalProps> = ({
                 )}
 
                 <div className="space-y-2">
-                  {getCoreRolesForHarmony(harmony).map((role, idx) => {
+                  {coreRoles.map((role, idx) => {
                     const val = coreColors[idx] ?? '#000000';
                     const safeHex = /^#[0-9A-Fa-f]{6}$/.test(val) ? val : normalizeHex(val);
                     return (

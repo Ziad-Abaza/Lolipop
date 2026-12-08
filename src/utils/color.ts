@@ -1,4 +1,11 @@
 import type { ColorHarmony, PaletteItem, ThemeTokens } from '../types/palette';
+import { createId } from '../config/appConfig';
+import {
+  isRecord,
+  isValidColorHarmony,
+  isValidThemeTokens,
+  THEME_TOKEN_KEYS,
+} from './validation';
 
 export function normalizeHex(hex: string): string {
   const cleaned = hex.trim().replace(/^#/, '');
@@ -788,7 +795,7 @@ function adjustForegroundForContrast(
 ): string {
   if (getContrastRatio(fgHex, bgHex) >= minRatio) return fgHex;
   const bgLum = getRelativeLuminance(bgHex);
-  const { h, s } = hexToHsl(fgHex);
+  const { h, s, l: initialL } = hexToHsl(fgHex);
   const goDarker = bgLum > 0.179;
 
   let best = fgHex;
@@ -796,8 +803,8 @@ function adjustForegroundForContrast(
 
   for (let step = 1; step <= 20; step++) {
     const l = goDarker
-      ? Math.max(4, Math.round(hexToHsl(fgHex).l - step * 4))
-      : Math.min(98, Math.round(hexToHsl(fgHex).l + step * 4));
+      ? Math.max(4, Math.round(initialL - step * 4))
+      : Math.min(98, Math.round(initialL + step * 4));
     const candidate = hslToHex(h, Math.min(s, 38), l);
     const ratio = getContrastRatio(candidate, bgHex);
     if (ratio > bestRatio) {
@@ -861,21 +868,6 @@ export function getWcagIssuesCount(tokens: ThemeTokens): number {
   return pairs.filter(([fg, bg]) => getContrastRatio(fg, bg) < 4.5).length;
 }
 
-const TOKEN_KEYS: (keyof ThemeTokens)[] = [
-  'background',
-  'surface',
-  'surfaceAlt',
-  'border',
-  'text',
-  'mutedText',
-  'primary',
-  'onPrimary',
-  'accent',
-  'success',
-  'warning',
-  'danger',
-];
-
 const CSS_VAR_TO_TOKEN: Record<string, keyof ThemeTokens> = {
   '--color-bg': 'background',
   '--color-background': 'background',
@@ -895,13 +887,17 @@ const CSS_VAR_TO_TOKEN: Record<string, keyof ThemeTokens> = {
 
 function sanitizeTokenMap(obj: Record<string, unknown>): Partial<ThemeTokens> {
   const result: Partial<ThemeTokens> = {};
-  for (const key of TOKEN_KEYS) {
+  for (const key of THEME_TOKEN_KEYS) {
     const val = obj[key];
     if (typeof val === 'string' && /^#?[0-9a-fA-F]{3,6}$/.test(val.trim())) {
       result[key] = normalizeHex(val);
     }
   }
   return result;
+}
+
+function isThemeTokenKey(key: string): key is keyof ThemeTokens {
+  return THEME_TOKEN_KEYS.some((k) => k === key);
 }
 
 /**
@@ -917,15 +913,12 @@ export function parseImportedTokens(input: string): {
 
   // 1. Try JSON
   try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-    if (parsed && typeof parsed === 'object') {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (isRecord(parsed)) {
       const name = typeof parsed.name === 'string' ? parsed.name : undefined;
-      if (parsed.light && typeof parsed.light === 'object') {
-        const light = sanitizeTokenMap(parsed.light as Record<string, unknown>);
-        const dark =
-          parsed.dark && typeof parsed.dark === 'object'
-            ? sanitizeTokenMap(parsed.dark as Record<string, unknown>)
-            : undefined;
+      if (isRecord(parsed.light)) {
+        const light = sanitizeTokenMap(parsed.light);
+        const dark = isRecord(parsed.dark) ? sanitizeTokenMap(parsed.dark) : undefined;
         if (Object.keys(light).length > 0) return { name, light, dark };
       }
       const flat = sanitizeTokenMap(parsed);
@@ -953,7 +946,10 @@ export function parseImportedTokens(input: string): {
   const twTokens: Partial<ThemeTokens> = {};
   const twRegex = /\b(background|surface|surfaceAlt|border|text|mutedText|primary|onPrimary|accent|success|warning|danger)\b\s*:\s*['"](#[0-9a-fA-F]{3,6})['"]/g;
   while ((match = twRegex.exec(trimmed)) !== null) {
-    twTokens[match[1] as keyof ThemeTokens] = normalizeHex(match[2]);
+    const key = match[1];
+    if (isThemeTokenKey(key)) {
+      twTokens[key] = normalizeHex(match[2]);
+    }
   }
   if (Object.keys(twTokens).length > 0) {
     return { light: twTokens };
@@ -983,7 +979,27 @@ export function encodePaletteToUrlParam(palette: PaletteItem): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+const MAX_URL_PARAM_LENGTH = 16384;
+
+function normalizeThemeTokens(tokens: ThemeTokens): ThemeTokens {
+  return {
+    background: normalizeHex(tokens.background),
+    surface: normalizeHex(tokens.surface),
+    surfaceAlt: normalizeHex(tokens.surfaceAlt),
+    border: normalizeHex(tokens.border),
+    text: normalizeHex(tokens.text),
+    mutedText: normalizeHex(tokens.mutedText),
+    primary: normalizeHex(tokens.primary),
+    onPrimary: normalizeHex(tokens.onPrimary),
+    accent: normalizeHex(tokens.accent),
+    success: normalizeHex(tokens.success),
+    warning: normalizeHex(tokens.warning),
+    danger: normalizeHex(tokens.danger),
+  };
+}
+
 export function decodePaletteFromUrlParam(encoded: string): PaletteItem | null {
+  if (!encoded || encoded.length > MAX_URL_PARAM_LENGTH) return null;
   try {
     const base64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
     const pad = base64.length % 4 === 0 ? '' : '='.repeat(4 - (base64.length % 4));
@@ -993,29 +1009,38 @@ export function decodePaletteFromUrlParam(encoded: string): PaletteItem | null {
       bytes[i] = binary.charCodeAt(i);
     }
     const json = new TextDecoder().decode(bytes);
-    const data = JSON.parse(json) as {
-      i?: string;
-      n?: string;
-      d?: string;
-      a?: string;
-      ah?: string;
-      h?: ColorHarmony;
-      t?: string[];
-      l?: ThemeTokens;
-      dk?: ThemeTokens;
-    };
-    if (!data.n || !data.l || !data.dk) return null;
+    const data: unknown = JSON.parse(json);
+    if (!isRecord(data)) return null;
+
+    if (
+      typeof data.n !== 'string' ||
+      !data.n.trim() ||
+      !isValidThemeTokens(data.l) ||
+      !isValidThemeTokens(data.dk)
+    ) {
+      return null;
+    }
+
+    const tags = Array.isArray(data.t)
+      ? data.t.filter((tag): tag is string => typeof tag === 'string')
+      : [];
+
     return {
-      id: data.i || `shared-${Date.now().toString(36)}`,
+      id: typeof data.i === 'string' && data.i.trim() ? data.i : createId('shared'),
       name: data.n,
-      description: data.d || 'Shared Lolipop palette.',
-      author: data.a || 'Shared Creator',
-      authorHandle: data.ah || '@shared',
+      description:
+        typeof data.d === 'string' && data.d.trim()
+          ? data.d
+          : 'Shared Lolipop palette.',
+      author:
+        typeof data.a === 'string' && data.a.trim() ? data.a : 'Shared Creator',
+      authorHandle:
+        typeof data.ah === 'string' && data.ah.trim() ? data.ah : '@shared',
       badge: 'Shared',
-      harmony: data.h ?? '60-30-10',
-      tags: Array.isArray(data.t) ? data.t : [],
-      light: data.l,
-      dark: data.dk,
+      harmony: isValidColorHarmony(data.h) ? data.h : '60-30-10',
+      tags,
+      light: normalizeThemeTokens(data.l),
+      dark: normalizeThemeTokens(data.dk),
       likes: 1,
       likedByMe: false,
       bookmarkedByMe: false,
@@ -1024,7 +1049,8 @@ export function decodePaletteFromUrlParam(encoded: string): PaletteItem | null {
       isPublished: false,
       isOwned: false,
     };
-  } catch {
+  } catch (err) {
+    console.warn('[Lolipop] Failed to decode shared palette URL parameter:', err);
     return null;
   }
 }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Plus, Trash2, ArrowLeft } from 'lucide-react';
 import type { PaletteCollection, PaletteItem, PreviewMode, ThemeMode } from '../types/palette';
 import { PaletteCard } from './PaletteCard';
@@ -40,6 +40,11 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
   const [newDesc, setNewDesc] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  const paletteMap = useMemo(
+    () => new Map(palettes.map((p) => [p.id, p])),
+    [palettes]
+  );
+
   const selectedCollection = collections.find((c) => c.id === selectedCollectionId) ?? null;
 
   const handleCreate = (e: React.FormEvent) => {
@@ -52,7 +57,9 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
   };
 
   if (selectedCollection) {
-    const items = palettes.filter((p) => selectedCollection.paletteIds.includes(p.id));
+    const items = selectedCollection.paletteIds
+      .map((id) => paletteMap.get(id))
+      .filter((p): p is PaletteItem => p !== undefined);
     return (
       <div>
         <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
@@ -150,6 +157,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                 id="col-name"
                 type="text"
                 required
+                maxLength={80}
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder="e.g., Healthcare Portals"
@@ -180,7 +188,8 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-[#D91B5C] text-white text-sm font-semibold hover:bg-[#B8144B] transition-colors cursor-pointer"
+              disabled={!newName.trim()}
+              className="px-4 py-2 rounded-xl bg-[#D91B5C] text-white text-sm font-semibold hover:bg-[#B8144B] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               Create Collection
             </button>
@@ -205,7 +214,9 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
       ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {collections.map((col) => {
-          const colPalettes = palettes.filter((p) => col.paletteIds.includes(p.id));
+          const colPalettes = col.paletteIds
+            .map((id) => paletteMap.get(id))
+            .filter((p): p is PaletteItem => p !== undefined);
           return (
             <div
               key={col.id}

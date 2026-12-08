@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { memo, useState } from 'react';
 import {
   Bookmark,
   Check,
@@ -10,6 +10,8 @@ import {
   Share2,
 } from 'lucide-react';
 import type { PaletteItem, PreviewMode, ThemeMode } from '../types/palette';
+import { UI_TIMINGS } from '../config/appConfig';
+import { useTransientValue } from '../hooks/useTransientValue';
 import {
   extractCoreColorsFromTokens,
   getHarmonyLabel,
@@ -29,7 +31,7 @@ interface PaletteCardProps {
   onCopyHex: (hex: string) => void;
 }
 
-export const PaletteCard: React.FC<PaletteCardProps> = ({
+export const PaletteCard: React.FC<PaletteCardProps> = memo(({
   palette,
   previewMode,
   onInspect,
@@ -41,7 +43,7 @@ export const PaletteCard: React.FC<PaletteCardProps> = ({
   onCopyHex,
 }) => {
   const [cardTheme, setCardTheme] = useState<ThemeMode>('light');
-  const [copiedHex, setCopiedHex] = useState<string | null>(null);
+  const [copiedHex, triggerCopiedHex] = useTransientValue<string>(UI_TIMINGS.copyFeedbackMs);
 
   const activeTokens = cardTheme === 'light' ? palette.light : palette.dark;
   const swatches =
@@ -52,8 +54,7 @@ export const PaletteCard: React.FC<PaletteCardProps> = ({
   const handleSwatchClick = (e: React.MouseEvent, hex: string) => {
     e.stopPropagation();
     onCopyHex(hex);
-    setCopiedHex(hex);
-    setTimeout(() => setCopiedHex((prev) => (prev === hex ? null : prev)), 1200);
+    triggerCopiedHex(hex);
   };
 
   return (
@@ -238,4 +239,4 @@ export const PaletteCard: React.FC<PaletteCardProps> = ({
       </div>
     </article>
   );
-};
+});

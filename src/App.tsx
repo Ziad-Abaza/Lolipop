@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   ChevronDown,
@@ -15,6 +15,13 @@ import { LolipopLogo } from './components/LolipopLogo';
 import { PaletteCard } from './components/PaletteCard';
 import { PaletteDetailModal } from './components/PaletteDetailModal';
 import { PaletteStudioModal } from './components/PaletteStudioModal';
+import {
+  COLLECTION_ACCENT_COLORS,
+  CURRENT_USER,
+  STORAGE_KEYS,
+  UI_TIMINGS,
+  createId,
+} from './config/appConfig';
 import { SEED_COLLECTIONS, SEED_PALETTES } from './data/seedPalettes';
 import type {
   ColorHarmony,
@@ -28,32 +35,77 @@ import {
   decodePaletteFromUrlParam,
   encodePaletteToUrlParam,
 } from './utils/color';
+import {
+  isValidColorHarmony,
+  isValidPaletteCollection,
+  isValidPaletteItem,
+  parseStoredList,
+  safeTimestamp,
+} from './utils/validation';
 
 type NavTab = 'explore' | 'collections' | 'saved';
 type SortOption = 'trending' | 'newest' | 'discussed';
 
-const STORAGE_PALETTES_KEY = 'lolipop_palettes_v1';
-const STORAGE_COLLECTIONS_KEY = 'lolipop_collections_v1';
+function isSortOption(value: string): value is SortOption {
+  return value === 'trending' || value === 'newest' || value === 'discussed';
+}
+
+function readInitialUrlShare(): {
+  externalShared: PaletteItem | null;
+  inspect: { paletteId: string; themeMode: ThemeMode } | null;
+  invalidShare: boolean;
+} {
+  const params = new URLSearchParams(window.location.search);
+  const encoded = params.get('p');
+  if (encoded) {
+    const decoded = decodePaletteFromUrlParam(encoded);
+    if (decoded) {
+      return {
+        externalShared: decoded,
+        inspect: { paletteId: decoded.id, themeMode: 'light' },
+        invalidShare: false,
+      };
+    }
+    return { externalShared: null, inspect: null, invalidShare: true };
+  }
+  const sharedId = params.get('palette');
+  if (sharedId) {
+    return {
+      externalShared: null,
+      inspect: { paletteId: sharedId, themeMode: 'light' },
+      invalidShare: false,
+    };
+  }
+  return { externalShared: null, inspect: null, invalidShare: false };
+}
 
 export function App() {
   const [palettes, setPalettes] = useState<PaletteItem[]>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_PALETTES_KEY);
-      if (saved) return JSON.parse(saved) as PaletteItem[];
-    } catch {
-      // ignore storage errors
+      return parseStoredList(
+        localStorage.getItem(STORAGE_KEYS.palettes),
+        isValidPaletteItem,
+        SEED_PALETTES,
+        'palettes'
+      );
+    } catch (err) {
+      console.warn('[Lolipop] Unable to access localStorage for palettes:', err);
+      return SEED_PALETTES;
     }
-    return SEED_PALETTES;
   });
 
   const [collections, setCollections] = useState<PaletteCollection[]>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_COLLECTIONS_KEY);
-      if (saved) return JSON.parse(saved) as PaletteCollection[];
-    } catch {
-      // ignore storage errors
+      return parseStoredList(
+        localStorage.getItem(STORAGE_KEYS.collections),
+        isValidPaletteCollection,
+        SEED_COLLECTIONS,
+        'collections'
+      );
+    } catch (err) {
+      console.warn('[Lolipop] Unable to access localStorage for collections:', err);
+      return SEED_COLLECTIONS;
     }
-    return SEED_COLLECTIONS;
   });
 
   const [activeTab, setActiveTab] = useState<NavTab>('explore');
@@ -67,75 +119,131 @@ export function App() {
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioSessionKey, setStudioSessionKey] = useState(0);
   const [editingPalette, setEditingPalette] = useState<PaletteItem | null>(null);
-  const [externalSharedPalette, setExternalSharedPalette] = useState<PaletteItem | null>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const encoded = params.get('p');
-    return encoded ? decodePaletteFromUrlParam(encoded) : null;
-  });
+  const [initialUrlShare] = useState(readInitialUrlShare);
+  const [externalSharedPalette, setExternalSharedPalette] = useState<PaletteItem | null>(
+    initialUrlShare.externalShared
+  );
+  const initialMissingPaletteId =
+    initialUrlShare.inspect !== null &&
+    !initialUrlShare.externalShared &&
+    !palettes.some((p) => p.id === initialUrlShare.inspect?.paletteId);
+  const initialShareInvalid = initialUrlShare.invalidShare || initialMissingPaletteId;
+
   const [inspectState, setInspectState] = useState<{
     paletteId: string;
     themeMode: ThemeMode;
-  } | null>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const encoded = params.get('p');
-    if (encoded) {
-      const decoded = decodePaletteFromUrlParam(encoded);
-      if (decoded) return { paletteId: decoded.id, themeMode: 'light' };
-    }
-    const sharedId = params.get('palette');
-    if (sharedId) {
-      return { paletteId: sharedId, themeMode: 'light' };
-    }
-    return null;
-  });
+  } | null>(() => (initialShareInvalid ? null : initialUrlShare.inspect));
   const [collectionPickerPalette, setCollectionPickerPalette] =
     useState<PaletteItem | null>(null);
 
-  const [toast, setToast] = useState<string | null>(null);
+  const handleInspect = useCallback((p: PaletteItem, tm: ThemeMode) => {
+    setInspectState({ paletteId: p.id, themeMode: tm });
+  }, []);
+
+  const handleOpenCollectionPicker = useCallback((p: PaletteItem) => {
+    setCollectionPickerPalette(p);
+  }, []);
+
+  const [toast, setToast] = useState<string | null>(
+    initialShareInvalid ? 'Shared palette link is invalid or could not be found.' : null
+  );
+  const toastTimerRef = useRef<number | null>(null);
+  const storageWarnedRef = useRef(false);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_PALETTES_KEY, JSON.stringify(palettes));
-    } catch {
-      // ignore
-    }
-  }, [palettes]);
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_COLLECTIONS_KEY, JSON.stringify(collections));
-    } catch {
-      // ignore
-    }
-  }, [collections]);
-
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 2400);
-  };
+      toastTimerRef.current = null;
+    }, UI_TIMINGS.toastDurationMs);
+  }, []);
 
-  const handleCopyText = (text: string, label?: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
-    showToast(label ? `Copied ${label} to clipboard` : `Copied ${text}`);
-  };
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.palettes, JSON.stringify(palettes));
+    } catch (err) {
+      console.warn('[Lolipop] Failed to persist palettes to localStorage:', err);
+      if (!storageWarnedRef.current) {
+        storageWarnedRef.current = true;
+        showToast('Storage full or unavailable — changes may not persist.');
+      }
+    }
+  }, [palettes, showToast]);
 
-  const handleShare = (palette: PaletteItem) => {
-    const url = new URL(window.location.href);
-    url.searchParams.delete('palette');
-    url.searchParams.set('p', encodePaletteToUrlParam(palette));
-    navigator.clipboard?.writeText(url.toString()).catch(() => {});
-    showToast(`Share link copied for "${palette.name}"`);
-  };
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.collections, JSON.stringify(collections));
+    } catch (err) {
+      console.warn('[Lolipop] Failed to persist collections to localStorage:', err);
+      if (!storageWarnedRef.current) {
+        storageWarnedRef.current = true;
+        showToast('Storage full or unavailable — changes may not persist.');
+      }
+    }
+  }, [collections, showToast]);
 
-  const openStudio = (palette: PaletteItem | null) => {
+  const copyToClipboard = useCallback(
+    async (text: string, successMsg: string) => {
+      if (!navigator.clipboard?.writeText) {
+        showToast('Clipboard access is unavailable in this browser context.');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(successMsg);
+      } catch (err) {
+        console.warn('[Lolipop] Clipboard write failed:', err);
+        showToast('Could not copy to clipboard. Check browser permissions.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleCopyText = useCallback(
+    (text: string, label?: string) => {
+      void copyToClipboard(
+        text,
+        label ? `Copied ${label} to clipboard` : `Copied ${text}`
+      );
+    },
+    [copyToClipboard]
+  );
+
+  const handleCopyHex = useCallback(
+    (hex: string) => {
+      handleCopyText(hex);
+    },
+    [handleCopyText]
+  );
+
+  const handleShare = useCallback(
+    (palette: PaletteItem) => {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('palette');
+      url.searchParams.set('p', encodePaletteToUrlParam(palette));
+      void copyToClipboard(url.toString(), `Share link copied for "${palette.name}"`);
+    },
+    [copyToClipboard]
+  );
+
+  const openStudio = useCallback((palette: PaletteItem | null) => {
     setEditingPalette(palette);
     setStudioSessionKey((k) => k + 1);
     setStudioOpen(true);
-  };
+  }, []);
 
-  const handleToggleLike = (id: string) => {
+  const handleToggleLike = useCallback((id: string) => {
     setPalettes((prev) =>
       prev.map((p) => {
         if (p.id !== id) return p;
@@ -147,40 +255,48 @@ export function App() {
         };
       })
     );
-  };
+  }, []);
 
-  const handleToggleBookmark = (id: string) => {
-    setPalettes((prev) =>
-      prev.map((p) => {
-        if (p.id !== id) return p;
-        const nextSaved = !p.bookmarkedByMe;
-        showToast(nextSaved ? `Bookmarked "${p.name}"` : `Removed "${p.name}" from bookmarks`);
-        return { ...p, bookmarkedByMe: nextSaved };
-      })
-    );
-  };
+  const handleToggleBookmark = useCallback(
+    (id: string) => {
+      const target = palettes.find((p) => p.id === id);
+      if (!target) return;
+      const nextSaved = !target.bookmarkedByMe;
+      setPalettes((prev) =>
+        prev.map((p) => (p.id === id ? { ...p, bookmarkedByMe: !p.bookmarkedByMe } : p))
+      );
+      showToast(
+        nextSaved ? `Bookmarked "${target.name}"` : `Removed "${target.name}" from bookmarks`
+      );
+    },
+    [palettes, showToast]
+  );
 
-  const handleAddComment = (id: string, text: string) => {
-    setPalettes((prev) =>
-      prev.map((p) => {
-        if (p.id !== id) return p;
-        return {
-          ...p,
-          comments: [
-            ...p.comments,
-            {
-              id: `c-${Date.now()}`,
-              author: 'You',
-              handle: '@creator',
-              text,
-              createdAt: 'Just now',
-            },
-          ],
-        };
-      })
-    );
-    showToast('Comment posted');
-  };
+  const handleAddComment = useCallback(
+    (id: string, text: string) => {
+      const createdAt = new Date().toISOString();
+      setPalettes((prev) =>
+        prev.map((p) => {
+          if (p.id !== id) return p;
+          return {
+            ...p,
+            comments: [
+              ...p.comments,
+              {
+                id: createId('c'),
+                author: CURRENT_USER.name,
+                handle: CURRENT_USER.handle,
+                text,
+                createdAt,
+              },
+            ],
+          };
+        })
+      );
+      showToast('Comment posted');
+    },
+    [showToast]
+  );
 
   const handleDeleteComment = (paletteId: string, commentId: string) => {
     setPalettes((prev) =>
@@ -212,7 +328,7 @@ export function App() {
   const handleSaveSharedPalette = (shared: PaletteItem) => {
     const savedCopy: PaletteItem = {
       ...shared,
-      id: `pal-${Date.now().toString(36)}`,
+      id: createId('pal'),
       isOwned: true,
       isPublished: false,
       bookmarkedByMe: true,
@@ -262,32 +378,37 @@ export function App() {
     );
   };
 
+  const addCollection = (
+    name: string,
+    description: string,
+    paletteIds: string[],
+    toastMsg: string
+  ) => {
+    setCollections((prev) => {
+      const newCol: PaletteCollection = {
+        id: createId('col'),
+        name,
+        description,
+        accentColor: COLLECTION_ACCENT_COLORS[prev.length % COLLECTION_ACCENT_COLORS.length],
+        paletteIds,
+        createdAt: new Date().toISOString(),
+      };
+      return [newCol, ...prev];
+    });
+    showToast(toastMsg);
+  };
+
   const handleCreateCollection = (name: string, description: string) => {
-    const colors = ['#FF3B7F', '#0284C7', '#059669', '#7C3AED', '#EA580C'];
-    const newCol: PaletteCollection = {
-      id: `col-${Date.now().toString(36)}`,
-      name,
-      description,
-      accentColor: colors[collections.length % colors.length],
-      paletteIds: [],
-      createdAt: new Date().toISOString(),
-    };
-    setCollections((prev) => [newCol, ...prev]);
-    showToast(`Created collection "${name}"`);
+    addCollection(name, description, [], `Created collection "${name}"`);
   };
 
   const handleCreateCollectionAndAdd = (name: string, paletteId: string) => {
-    const colors = ['#FF3B7F', '#0284C7', '#059669', '#7C3AED', '#EA580C'];
-    const newCol: PaletteCollection = {
-      id: `col-${Date.now().toString(36)}`,
+    addCollection(
       name,
-      description: 'Custom curated palette collection.',
-      accentColor: colors[collections.length % colors.length],
-      paletteIds: [paletteId],
-      createdAt: new Date().toISOString(),
-    };
-    setCollections((prev) => [newCol, ...prev]);
-    showToast(`Added to new collection "${name}"`);
+      'Custom curated palette collection.',
+      [paletteId],
+      `Added to new collection "${name}"`
+    );
   };
 
   const handleDeleteCollection = (id: string) => {
@@ -325,7 +446,7 @@ export function App() {
       .sort((a, b) => {
         if (sortBy === 'trending') return b.likes - a.likes;
         if (sortBy === 'discussed') return b.comments.length - a.comments.length;
-        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+        return safeTimestamp(b.createdAt) - safeTimestamp(a.createdAt);
       });
   }, [palettes, selectedTag, selectedHarmony, searchQuery, sortBy]);
 
@@ -341,6 +462,25 @@ export function App() {
     !!externalSharedPalette &&
     inspectState?.paletteId === externalSharedPalette.id;
   const inspectedPalette = matchedPalette ?? (isExternalShared ? externalSharedPalette : null);
+
+  const urlCheckedRef = useRef(false);
+  useEffect(() => {
+    if (urlCheckedRef.current) return;
+    urlCheckedRef.current = true;
+
+    if (initialShareInvalid) {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('p') || url.searchParams.has('palette')) {
+        url.searchParams.delete('p');
+        url.searchParams.delete('palette');
+        window.history.replaceState({}, '', url.toString());
+      }
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, UI_TIMINGS.toastDurationMs);
+    }
+  }, [initialShareInvalid]);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF9FC] text-[#181523]">
@@ -533,7 +673,12 @@ export function App() {
                     <select
                       aria-label="Filter by color harmony"
                       value={selectedHarmony}
-                      onChange={(e) => setSelectedHarmony(e.target.value as ColorHarmony | 'All')}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedHarmony(
+                          val === 'All' || isValidColorHarmony(val) ? val : 'All'
+                        );
+                      }}
                       className="appearance-none h-9.5 pl-3 pr-8 rounded-xl border border-[#DFD9EC] bg-white text-sm font-medium text-[#181523] hover:border-[#C9C0DE] transition-colors cursor-pointer"
                     >
                       <option value="All">All Harmonies</option>
@@ -552,7 +697,10 @@ export function App() {
                     <select
                       aria-label="Sort palettes"
                       value={sortBy}
-                      onChange={(e) => setSortBy(e.target.value as SortOption)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (isSortOption(val)) setSortBy(val);
+                      }}
                       className="appearance-none h-9.5 pl-3 pr-8 rounded-xl border border-[#DFD9EC] bg-white text-sm font-medium text-[#181523] hover:border-[#C9C0DE] transition-colors cursor-pointer"
                     >
                       <option value="trending">Most Liked</option>
@@ -611,15 +759,13 @@ export function App() {
                     key={palette.id}
                     palette={palette}
                     previewMode={previewMode}
-                    onInspect={(p, tm) =>
-                      setInspectState({ paletteId: p.id, themeMode: tm })
-                    }
+                    onInspect={handleInspect}
                     onEdit={openStudio}
                     onToggleLike={handleToggleLike}
                     onToggleBookmark={handleToggleBookmark}
-                    onAddToCollection={(p) => setCollectionPickerPalette(p)}
+                    onAddToCollection={handleOpenCollectionPicker}
                     onShare={handleShare}
-                    onCopyHex={(hex) => handleCopyText(hex)}
+                    onCopyHex={handleCopyHex}
                   />
                 ))}
               </div>
@@ -635,13 +781,13 @@ export function App() {
             onCreateCollection={handleCreateCollection}
             onDeleteCollection={handleDeleteCollection}
             onRemoveFromCollection={handleTogglePaletteInCollection}
-            onInspect={(p, tm) => setInspectState({ paletteId: p.id, themeMode: tm })}
+            onInspect={handleInspect}
             onEdit={openStudio}
             onToggleLike={handleToggleLike}
             onToggleBookmark={handleToggleBookmark}
-            onAddToCollection={(p) => setCollectionPickerPalette(p)}
+            onAddToCollection={handleOpenCollectionPicker}
             onShare={handleShare}
-            onCopyHex={(hex) => handleCopyText(hex)}
+            onCopyHex={handleCopyHex}
           />
         )}
 
@@ -696,15 +842,13 @@ export function App() {
                     key={palette.id}
                     palette={palette}
                     previewMode={previewMode}
-                    onInspect={(p, tm) =>
-                      setInspectState({ paletteId: p.id, themeMode: tm })
-                    }
+                    onInspect={handleInspect}
                     onEdit={openStudio}
                     onToggleLike={handleToggleLike}
                     onToggleBookmark={handleToggleBookmark}
-                    onAddToCollection={(p) => setCollectionPickerPalette(p)}
+                    onAddToCollection={handleOpenCollectionPicker}
                     onShare={handleShare}
-                    onCopyHex={(hex) => handleCopyText(hex)}
+                    onCopyHex={handleCopyHex}
                   />
                 ))}
               </div>
@@ -735,6 +879,12 @@ export function App() {
         onClose={() => {
           setInspectState(null);
           setExternalSharedPalette(null);
+          const url = new URL(window.location.href);
+          if (url.searchParams.has('p') || url.searchParams.has('palette')) {
+            url.searchParams.delete('p');
+            url.searchParams.delete('palette');
+            window.history.replaceState({}, '', url.toString());
+          }
         }}
         onToggleLike={handleToggleLike}
         onToggleBookmark={handleToggleBookmark}
@@ -749,6 +899,7 @@ export function App() {
       />
 
       <CollectionPickerModal
+        key={collectionPickerPalette?.id ?? 'none'}
         palette={collectionPickerPalette}
         collections={collections}
         onClose={() => setCollectionPickerPalette(null)}

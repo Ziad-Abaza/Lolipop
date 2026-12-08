@@ -68,43 +68,50 @@ export const CollectionPickerModal: React.FC<CollectionPickerModalProps> = ({
           </div>
 
           <div className="space-y-2 max-h-56 overflow-y-auto">
-            {collections.map((col) => {
-              const isIncluded = col.paletteIds.includes(palette.id);
-              return (
-                <button
-                  key={col.id}
-                  type="button"
-                  onClick={() => onTogglePaletteInCollection(col.id, palette.id)}
-                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                    isIncluded
-                      ? 'border-[#D91B5C]/40 bg-[#D91B5C]/6'
-                      : 'border-[#E7E3F0] bg-[#FAF9FC] hover:bg-[#F3EFFA]'
-                  }`}
-                >
-                  <div>
-                    <div className="text-sm font-semibold text-[#181523]">{col.name}</div>
-                    <div className="text-[11px] text-[#645E75]">
-                      {col.paletteIds.length} palettes
-                    </div>
-                  </div>
-                  <div
-                    className={`w-5 h-5 rounded-md flex items-center justify-center border ${
+            {collections.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#DED8EC] bg-[#FAF9FC] px-4 py-5 text-center text-xs text-[#645E75]">
+                No collections yet. Create one below to organize this palette.
+              </div>
+            ) : (
+              collections.map((col) => {
+                const isIncluded = col.paletteIds.includes(palette.id);
+                return (
+                  <button
+                    key={col.id}
+                    type="button"
+                    onClick={() => onTogglePaletteInCollection(col.id, palette.id)}
+                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
                       isIncluded
-                        ? 'bg-[#D91B5C] border-[#D91B5C] text-white'
-                        : 'border-[#CFC8DF] bg-white'
+                        ? 'border-[#D91B5C]/40 bg-[#D91B5C]/6'
+                        : 'border-[#E7E3F0] bg-[#FAF9FC] hover:bg-[#F3EFFA]'
                     }`}
                   >
-                    {isIncluded && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
-                  </div>
-                </button>
-              );
-            })}
+                    <div>
+                      <div className="text-sm font-semibold text-[#181523]">{col.name}</div>
+                      <div className="text-[11px] text-[#645E75]">
+                        {col.paletteIds.length} {col.paletteIds.length === 1 ? 'palette' : 'palettes'}
+                      </div>
+                    </div>
+                    <div
+                      className={`w-5 h-5 rounded-md flex items-center justify-center border ${
+                        isIncluded
+                          ? 'bg-[#D91B5C] border-[#D91B5C] text-white'
+                          : 'border-[#CFC8DF] bg-white'
+                      }`}
+                    >
+                      {isIncluded && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
+                    </div>
+                  </button>
+                );
+              })
+            )}
           </div>
 
           <form onSubmit={handleQuickCreate} className="pt-3 border-t border-[#EFEBF7] flex gap-2">
             <input
               type="text"
               value={newColName}
+              maxLength={80}
               onChange={(e) => setNewColName(e.target.value)}
               placeholder="New collection name..."
               aria-label="New collection name"
@@ -112,7 +119,8 @@ export const CollectionPickerModal: React.FC<CollectionPickerModalProps> = ({
             />
             <button
               type="submit"
-              className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#181523] text-white text-xs font-semibold hover:bg-[#2C2740] cursor-pointer"
+              disabled={!newColName.trim()}
+              className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#181523] text-white text-xs font-semibold hover:bg-[#2C2740] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Create

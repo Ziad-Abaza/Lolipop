@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -9,9 +9,14 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
 
+// Track stacked modals so Escape closes only the topmost modal and body overflow
+// is restored only after the final modal closes.
+const activeModalStack: symbol[] = [];
+let savedBodyOverflow: string | null = null;
+
 /**
  * Provides WCAG-compliant modal behavior:
- * - Closes on Escape key
+ * - Closes on Escape key (topmost modal only)
  * - Traps Tab / Shift+Tab focus within the dialog container
  * - Locks background body scrolling while open
  * - Restores focus to the previously focused element on close
@@ -21,12 +26,23 @@ export function useModalAccessibility(
   onClose: () => void,
   containerRef: RefObject<HTMLElement | null>
 ): void {
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!isOpen) return;
 
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const modalToken = Symbol('modal');
+    if (activeModalStack.length === 0) {
+      savedBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
+    activeModalStack.push(modalToken);
+
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
     // Move initial focus inside the modal if focus is currently outside
     const container = containerRef.current;
@@ -43,10 +59,12 @@ export function useModalAccessibility(
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (activeModalStack[activeModalStack.length - 1] !== modalToken) return;
+
       if (e.key === 'Escape') {
         e.preventDefault();
-        e.stopPropagation();
-        onClose();
+        e.stopImmediatePropagation();
+        onCloseRef.current();
         return;
       }
 
@@ -79,10 +97,17 @@ export function useModalAccessibility(
     document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = prevOverflow;
-      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+      const idx = activeModalStack.lastIndexOf(modalToken);
+      if (idx !== -1) {
+        activeModalStack.splice(idx, 1);
+      }
+      if (activeModalStack.length === 0 && savedBodyOverflow !== null) {
+        document.body.style.overflow = savedBodyOverflow;
+        savedBodyOverflow = null;
+      }
+      if (previouslyFocused && document.contains(previouslyFocused)) {
         previouslyFocused.focus();
       }
     };
-  }, [isOpen, onClose, containerRef]);
+  }, [isOpen, containerRef]);
 }

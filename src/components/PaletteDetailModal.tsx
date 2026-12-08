@@ -16,7 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import type { PaletteItem, PreviewMode, ThemeMode } from '../types/palette';
+import { CURRENT_USER, UI_TIMINGS } from '../config/appConfig';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { useTransientValue } from '../hooks/useTransientValue';
+import { formatRelativeTime } from '../utils/validation';
 import {
   exportAsCss,
   exportAsJson,
@@ -69,7 +72,8 @@ export const PaletteDetailModal: React.FC<PaletteDetailModalProps> = ({
   const [previewMode, setPreviewMode] = useState<PreviewMode>(initialPreviewMode);
   const [exportFormat, setExportFormat] = useState<'css' | 'tailwind' | 'json'>('css');
   const [commentText, setCommentText] = useState('');
-  const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedCode, triggerCopiedCode] = useTransientValue<boolean>(UI_TIMINGS.copyFeedbackMs);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   if (!palette) return null;
 
@@ -90,8 +94,7 @@ export const PaletteDetailModal: React.FC<PaletteDetailModalProps> = ({
 
   const handleCopyCode = () => {
     onCopyText(exportCode, exportFormat.toUpperCase());
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 1500);
+    triggerCopiedCode(true);
   };
 
   return (
@@ -144,19 +147,27 @@ export const PaletteDetailModal: React.FC<PaletteDetailModalProps> = ({
             <button
               type="button"
               onClick={() => onToggleLike(palette.id)}
+              aria-label={palette.likedByMe ? `Unlike ${palette.name}` : `Like ${palette.name}`}
+              aria-pressed={!!palette.likedByMe}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
                 palette.likedByMe
                   ? 'border-[#D91B5C]/30 bg-[#D91B5C]/10 text-[#C81E5D]'
                   : 'border-[#E5E0EF] bg-white text-[#4C465C] hover:bg-[#FAF9FC]'
               }`}
             >
-              <Heart className={`w-3.5 h-3.5 ${palette.likedByMe ? 'fill-current' : ''}`} />
+              <Heart className={`w-3.5 h-3.5 ${palette.likedByMe ? 'fill-current' : ''}`} aria-hidden="true" />
               <span>{palette.likes}</span>
             </button>
 
             <button
               type="button"
               onClick={() => onToggleBookmark(palette.id)}
+              aria-label={
+                palette.bookmarkedByMe
+                  ? `Remove ${palette.name} from bookmarks`
+                  : `Bookmark ${palette.name}`
+              }
+              aria-pressed={!!palette.bookmarkedByMe}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
                 palette.bookmarkedByMe
                   ? 'border-amber-500/30 bg-amber-500/12 text-amber-700'
@@ -165,6 +176,7 @@ export const PaletteDetailModal: React.FC<PaletteDetailModalProps> = ({
             >
               <Bookmark
                 className={`w-3.5 h-3.5 ${palette.bookmarkedByMe ? 'fill-current' : ''}`}
+                aria-hidden="true"
               />
               <span>{palette.bookmarkedByMe ? 'Saved' : 'Bookmark'}</span>
             </button>
@@ -200,15 +212,34 @@ export const PaletteDetailModal: React.FC<PaletteDetailModalProps> = ({
             </button>
 
             {palette.isOwned && onDelete && (
-              <button
-                type="button"
-                onClick={() => onDelete(palette.id)}
-                aria-label={`Delete ${palette.name}`}
-                title="Delete palette"
-                className="p-2 rounded-xl border border-[#E5E0EF] text-rose-600 hover:bg-rose-50 cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4" aria-hidden="true" />
-              </button>
+              confirmDelete ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onDelete(palette.id)}
+                    className="px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 cursor-pointer"
+                  >
+                    Confirm Delete
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="px-2 py-1.5 rounded-xl border border-[#E5E0EF] text-xs font-medium text-[#5C5470] hover:bg-[#FAF9FC] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  aria-label={`Delete ${palette.name}`}
+                  title="Delete palette"
+                  className="p-2 rounded-xl border border-[#E5E0EF] text-rose-600 hover:bg-rose-50 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )
             )}
 
             <button
@@ -372,8 +403,10 @@ export const PaletteDetailModal: React.FC<PaletteDetailModalProps> = ({
                           <span className="font-normal text-[#645E75]">{c.handle}</span>
                         </span>
                         <div className="flex items-center gap-1.5">
-                          <span className="text-[10px] text-[#645E75]">{c.createdAt}</span>
-                          {c.handle === '@creator' && onDeleteComment && (
+                          <span className="text-[10px] text-[#645E75]">
+                            {formatRelativeTime(c.createdAt)}
+                          </span>
+                          {c.handle === CURRENT_USER.handle && onDeleteComment && (
                             <button
                               type="button"
                               onClick={() => onDeleteComment(palette.id, c.id)}
@@ -395,6 +428,7 @@ export const PaletteDetailModal: React.FC<PaletteDetailModalProps> = ({
                 <input
                   type="text"
                   value={commentText}
+                  maxLength={500}
                   onChange={(e) => setCommentText(e.target.value)}
                   placeholder="Write a comment..."
                   aria-label="Write a comment"
@@ -402,7 +436,8 @@ export const PaletteDetailModal: React.FC<PaletteDetailModalProps> = ({
                 />
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#FF3B7F] text-white text-xs font-semibold hover:bg-[#E11D62] cursor-pointer"
+                  disabled={!commentText.trim()}
+                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#D91B5C] text-white text-xs font-semibold hover:bg-[#B8144B] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" aria-hidden="true" />
                   Post

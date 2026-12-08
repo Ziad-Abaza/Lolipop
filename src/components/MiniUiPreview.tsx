@@ -580,7 +580,7 @@ export const MiniUiPreview: React.FC<MiniUiPreviewProps> = ({
               color: t.text,
             }}
           >
-            DR
+            {domain.appInitial}
           </span>
           {isExpanded && (
             <div className="min-w-0">
@@ -748,6 +748,7 @@ export const MiniUiPreview: React.FC<MiniUiPreviewProps> = ({
                   type="button"
                   role="switch"
                   aria-checked={opt.checked}
+                  aria-label={opt.label}
                   onClick={(e) => {
                     e.stopPropagation();
                     opt.toggle();
